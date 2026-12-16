@@ -1,0 +1,1241 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  CalendarPlus,
+  Compass,
+  KeyRound,
+  Pencil,
+  Plus,
+  Trash2,
+  UserPlus,
+} from 'lucide-react';
+import { apiFetch, formatDateId, getBrowserGps } from '../api';
+import {
+  CATEGORY_META,
+  type ActivityCategory,
+  type PuskesmasSettings,
+  type SafeUser,
+  type ScheduleItem,
+  type TodayMonitorRow,
+} from '../types';
+
+interface AdminConsoleViewProps {
+  currentUser: SafeUser;
+  settings: PuskesmasSettings;
+  todayDate: string;
+  initialSubTab?: 'monitor' | 'schedules' | 'users' | 'settings';
+  onSettingsChanged: (next: PuskesmasSettings) => void;
+  onDataChanged: () => void;
+}
+
+const AGENDA_PRESETS: Record<
+  ActivityCategory,
+  {
+    titleHint: string;
+    locationHint: string;
+    startTime: string;
+    endTime: string;
+    requireGps: boolean;
+    reminderMin: number;
+  }
+> = {
+  apel: {
+    titleHint: 'Apel Pagi Pegawai Puskesmas Kebonagung',
+    locationHint: 'Halaman Depan UPT Puskesmas Kebonagung',
+    startTime: '07:15',
+    endTime: '07:45',
+    requireGps: true,
+    reminderMin: 15,
+  },
+  rapat: {
+    titleHint: 'Rapat Koordinasi / Lokakarya Mini Bulanan',
+    locationHint: 'Aula Pertemuan Lt. 2 Puskesmas Kebonagung',
+    startTime: '13:00',
+    endTime: '15:00',
+    requireGps: true,
+    reminderMin: 30,
+  },
+  phbn: {
+    titleHint: 'Upacara Peringatan Hari Besar Nasional',
+    locationHint: 'Halaman Kecamatan Kebonagung / Puskesmas',
+    startTime: '07:00',
+    endTime: '08:30',
+    requireGps: true,
+    reminderMin: 30,
+  },
+  kerja_bhakti: {
+    titleHint: 'Kerja Bhakti Jumat Bersih & PSN 3M Plus',
+    locationHint: 'Lingkungan UPT Puskesmas Kebonagung',
+    startTime: '07:30',
+    endTime: '09:00',
+    requireGps: true,
+    reminderMin: 15,
+  },
+  senam_pagi: {
+    titleHint: 'Senam Pagi Sehat Bersama & Prolanis',
+    locationHint: 'Lapangan Parkir Puskesmas Kebonagung',
+    startTime: '06:45',
+    endTime: '07:30',
+    requireGps: true,
+    reminderMin: 15,
+  },
+  wisata: {
+    titleHint: 'Wisata Keluarga & Capacity Building Puskesmas',
+    locationHint: 'Kawasan Wisata Pacitan',
+    startTime: '07:00',
+    endTime: '16:00',
+    requireGps: false,
+    reminderMin: 60,
+  },
+  lainnya: {
+    titleHint: 'Kegiatan Khusus / Penyuluhan Lintas Program',
+    locationHint: 'UPT Puskesmas Kebonagung / Wilayah Kerja',
+    startTime: '08:00',
+    endTime: '11:00',
+    requireGps: false,
+    reminderMin: 30,
+  },
+};
+
+export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
+  currentUser,
+  settings,
+  todayDate,
+  initialSubTab = 'monitor',
+  onSettingsChanged,
+  onDataChanged,
+}) => {
+  const [subTab, setSubTab] = useState<'monitor' | 'schedules' | 'users' | 'settings'>(
+    initialSubTab
+  );
+
+  useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
+
+  // Monitor state
+  const [monitorRows, setMonitorRows] = useState<TodayMonitorRow[]>([]);
+  const [monitorDate, setMonitorDate] = useState(todayDate);
+  const [loadingMonitor, setLoadingMonitor] = useState(false);
+
+  // Schedules state
+  const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
+  const [editingSchedId, setEditingSchedId] = useState<number | null>(null);
+  const [schedCat, setSchedCat] = useState<ActivityCategory>('apel');
+  const [schedTitle, setSchedTitle] = useState('');
+  const [schedDesc, setSchedDesc] = useState('');
+  const [schedDate, setSchedDate] = useState(todayDate);
+  const [schedStart, setSchedStart] = useState('07:15');
+  const [schedEnd, setSchedEnd] = useState('07:45');
+  const [schedLocation, setSchedLocation] = useState(
+    'Halaman Depan UPT Puskesmas Kebonagung'
+  );
+  const [schedRequireGps, setSchedRequireGps] = useState(true);
+  const [schedRadius, setSchedRadius] = useState(settings.radius_meters);
+  const [schedReminder, setSchedReminder] = useState(settings.reminder_minutes);
+  const [schedMsg, setSchedMsg] = useState<string | null>(null);
+  const [schedFilter, setSchedFilter] = useState<'all' | ActivityCategory>('all');
+
+  // Users state
+  const [users, setUsers] = useState<SafeUser[]>([]);
+  const [newNip, setNewNip] = useState('');
+  const [newName, setNewName] = useState('');
+  const [newJabatan, setNewJabatan] = useState('');
+  const [newUnit, setNewUnit] = useState('Poli Umum');
+  const [newStatusPeg, setNewStatusPeg] = useState('PNS');
+  const [newRole, setNewRole] = useState<'pegawai' | 'admin'>('pegawai');
+  const [newPassword, setNewPassword] = useState('');
+  const [userMsg, setUserMsg] = useState<string | null>(null);
+
+  // Reset password inline target
+  const [resetTarget, setResetTarget] = useState<SafeUser | null>(null);
+  const [resetPassValue, setResetPassValue] = useState('');
+
+  // Settings form
+  const [formSettings, setFormSettings] = useState<PuskesmasSettings>(settings);
+  const [settingsMsg, setSettingsMsg] = useState<string | null>(null);
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  useEffect(() => {
+    setFormSettings(settings);
+  }, [settings]);
+
+  const loadMonitor = useCallback(async () => {
+    setLoadingMonitor(true);
+    try {
+      const res = await apiFetch<{ date: string; rows: TodayMonitorRow[] }>(
+        '/api/attendance/today-all'
+      );
+      setMonitorRows(res.rows);
+      setMonitorDate(res.date);
+    } finally {
+      setLoadingMonitor(false);
+    }
+  }, []);
+
+  const loadSchedules = useCallback(async () => {
+    const res = await apiFetch<{ schedules: ScheduleItem[] }>('/api/schedules');
+    setSchedules(res.schedules);
+  }, []);
+
+  const loadUsers = useCallback(async () => {
+    const res = await apiFetch<{ users: SafeUser[] }>('/api/users');
+    setUsers(res.users);
+  }, []);
+
+  useEffect(() => {
+    if (subTab === 'monitor') loadMonitor();
+    else if (subTab === 'schedules') loadSchedules();
+    else if (subTab === 'users') loadUsers();
+  }, [subTab, loadMonitor, loadSchedules, loadUsers]);
+
+  const applyCategoryPreset = (cat: ActivityCategory) => {
+    setSchedCat(cat);
+    if (editingSchedId === null) {
+      const preset = AGENDA_PRESETS[cat];
+      setSchedStart(preset.startTime);
+      setSchedEnd(preset.endTime);
+      setSchedLocation(preset.locationHint);
+      setSchedRequireGps(preset.requireGps);
+      setSchedReminder(preset.reminderMin);
+    }
+  };
+
+  const startEditSchedule = (sc: ScheduleItem) => {
+    setEditingSchedId(sc.id);
+    setSchedCat(sc.category);
+    setSchedTitle(sc.title);
+    setSchedDesc(sc.description || '');
+    setSchedDate(sc.event_date);
+    setSchedStart(sc.start_time);
+    setSchedEnd(sc.end_time);
+    setSchedLocation(sc.location_name);
+    setSchedRequireGps(sc.require_gps === 1);
+    setSchedRadius(sc.radius_meters);
+    setSchedReminder(sc.reminder_minutes);
+    setSchedMsg(null);
+  };
+
+  const cancelEditSchedule = () => {
+    setEditingSchedId(null);
+    setSchedTitle('');
+    setSchedDesc('');
+    setSchedDate(todayDate);
+    applyCategoryPreset(schedCat);
+  };
+
+  const handleSaveSchedule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSchedMsg(null);
+    try {
+      const payload = {
+        category: schedCat,
+        title: schedTitle,
+        description: schedDesc,
+        event_date: schedDate,
+        start_time: schedStart,
+        end_time: schedEnd,
+        location_name: schedLocation,
+        require_gps: schedRequireGps,
+        radius_meters: schedRadius,
+        reminder_minutes: schedReminder,
+      };
+
+      if (editingSchedId !== null) {
+        await apiFetch(`/api/schedules/${editingSchedId}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+        setSchedMsg('Perubahan agenda kegiatan berhasil disimpan.');
+        setEditingSchedId(null);
+      } else {
+        await apiFetch('/api/schedules', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        setSchedMsg(
+          'Agenda kegiatan baru dan pengingat otomatis berhasil ditambahkan. Pegawai dapat langsung absen melalui beranda maupun dashboard.'
+        );
+      }
+
+      setSchedTitle('');
+      setSchedDesc('');
+      await loadSchedules();
+      onDataChanged();
+    } catch (err) {
+      setSchedMsg(err instanceof Error ? err.message : 'Gagal menyimpan jadwal.');
+    }
+  };
+
+  const handleDeleteSchedule = async (id: number) => {
+    await apiFetch(`/api/schedules/${id}`, { method: 'DELETE' });
+    if (editingSchedId === id) {
+      cancelEditSchedule();
+    }
+    await loadSchedules();
+    onDataChanged();
+  };
+
+  const filteredSchedules = useMemo(() => {
+    if (schedFilter === 'all') return schedules;
+    return schedules.filter((s) => s.category === schedFilter);
+  }, [schedules, schedFilter]);
+
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUserMsg(null);
+    try {
+      await apiFetch('/api/users', {
+        method: 'POST',
+        body: JSON.stringify({
+          nip_nik: newNip,
+          name: newName,
+          jabatan: newJabatan,
+          unit_poli: newUnit,
+          status_pegawai: newStatusPeg,
+          role: newRole,
+          password: newPassword,
+        }),
+      });
+      setNewNip('');
+      setNewName('');
+      setNewJabatan('');
+      setNewPassword('');
+      setUserMsg('Akun pegawai baru berhasil dibuat dan siap digunakan login.');
+      await loadUsers();
+      onDataChanged();
+    } catch (err) {
+      setUserMsg(err instanceof Error ? err.message : 'Gagal menambah pegawai.');
+    }
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetTarget) return;
+    setUserMsg(null);
+    try {
+      await apiFetch(`/api/users/${resetTarget.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ new_password: resetPassValue }),
+      });
+      setUserMsg(`Password untuk ${resetTarget.name} berhasil diatur.`);
+      setResetTarget(null);
+      setResetPassValue('');
+      await loadUsers();
+    } catch (err) {
+      setUserMsg(err instanceof Error ? err.message : 'Gagal mengatur password.');
+    }
+  };
+
+  const handleToggleRole = async (target: SafeUser) => {
+    const nextRole = target.role === 'admin' ? 'pegawai' : 'admin';
+    try {
+      await apiFetch(`/api/users/${target.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ role: nextRole }),
+      });
+      await loadUsers();
+    } catch (err) {
+      setUserMsg(err instanceof Error ? err.message : 'Gagal mengubah level akses.');
+    }
+  };
+
+  const handleToggleActive = async (target: SafeUser) => {
+    try {
+      await apiFetch(`/api/users/${target.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ is_active: !target.is_active }),
+      });
+      await loadUsers();
+    } catch (err) {
+      setUserMsg(err instanceof Error ? err.message : 'Gagal mengubah status aktif.');
+    }
+  };
+
+  const handleUseCurrentGpsForPuskesmas = async () => {
+    setSettingsMsg(null);
+    try {
+      const pos = await getBrowserGps();
+      setFormSettings((prev) => ({ ...prev, lat: pos.lat, lng: pos.lng }));
+      setSettingsMsg('Koordinat GPS saat ini berhasil disalin ke formulir.');
+    } catch (err) {
+      setSettingsMsg(err instanceof Error ? err.message : 'Gagal mengambil GPS.');
+    }
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingSettings(true);
+    setSettingsMsg(null);
+    try {
+      const res = await apiFetch<{ settings: PuskesmasSettings }>('/api/settings', {
+        method: 'PUT',
+        body: JSON.stringify(formSettings),
+      });
+      onSettingsChanged(res.settings);
+      setSettingsMsg('Pengaturan lokasi GPS dan jadwal harian berhasil disimpan.');
+      onDataChanged();
+    } catch (err) {
+      setSettingsMsg(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const presentCount = monitorRows.filter((r) => Boolean(r.check_in_time)).length;
+  const allCategories = Object.keys(CATEGORY_META) as ActivityCategory[];
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-bold text-slate-900">
+            {subTab === 'schedules'
+              ? 'Buat & Kelola Agenda Kegiatan Puskesmas'
+              : 'Panel Administrasi Kepegawaian Puskesmas'}
+          </h2>
+          <p className="text-sm text-slate-600 mt-1">
+            {subTab === 'schedules'
+              ? 'Buat agenda Apel, Rapat, PHBN, Kerja Bhakti, Senam Pagi, Wisata, maupun kegiatan lainnya lengkap dengan pengingat otomatis.'
+              : 'Pantau presensi harian, kelola jadwal kegiatan & pengingat, atur akun pegawai, serta kalibrasi titik GPS Puskesmas.'}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto">
+          {(
+            [
+              { id: 'monitor', label: 'Monitor Hari Ini' },
+              { id: 'schedules', label: 'Buat Agenda' },
+              { id: 'users', label: 'Data Pegawai' },
+              { id: 'settings', label: 'Lokasi GPS & Jam' },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setSubTab(t.id)}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+                subTab === t.id
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {subTab === 'monitor' && (
+        <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Monitoring Presensi Hari Ini ({formatDateId(monitorDate)})
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
+                {presentCount} dari {monitorRows.length} pegawai aktif sudah tercatat hari ini
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={loadMonitor}
+              className="h-9 px-3.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            >
+              Segarkan Data
+            </button>
+          </div>
+          {loadingMonitor ? (
+            <div className="p-8 text-center text-sm text-slate-500">
+              Memuat monitoring presensi...
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                    <th className="py-3 px-4">Nama Pegawai</th>
+                    <th className="py-3 px-4">Unit / Poli</th>
+                    <th className="py-3 px-4">Masuk</th>
+                    <th className="py-3 px-4">Pulang</th>
+                    <th className="py-3 px-4 text-right">Jarak GPS</th>
+                    <th className="py-3 px-4">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {monitorRows.map((row) => (
+                    <tr key={row.user_id} className="hover:bg-slate-50/80">
+                      <td className="py-2.5 px-4">
+                        <p className="font-semibold text-slate-900">{row.name}</p>
+                        <p className="font-mono tabular-nums text-slate-500">
+                          {row.nip_nik} · {row.jabatan}
+                        </p>
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-600">{row.unit_poli}</td>
+                      <td className="py-2.5 px-4 font-mono tabular-nums text-slate-800">
+                        {row.check_in_time || '-'}
+                      </td>
+                      <td className="py-2.5 px-4 font-mono tabular-nums text-slate-800">
+                        {row.check_out_time || '-'}
+                      </td>
+                      <td className="py-2.5 px-4 font-mono tabular-nums text-right text-slate-700">
+                        {row.check_in_distance_m !== null
+                          ? `${row.check_in_distance_m} m`
+                          : '-'}
+                      </td>
+                      <td className="py-2.5 px-4 font-semibold">
+                        {row.check_in_status ? (
+                          <span
+                            className={
+                              row.check_in_status === 'Tepat Waktu'
+                                ? 'text-emerald-700'
+                                : row.check_in_status === 'Terlambat'
+                                  ? 'text-amber-700'
+                                  : 'text-sky-700'
+                            }
+                          >
+                            {row.check_in_status}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 font-normal">Belum Absen</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {subTab === 'schedules' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <form
+            onSubmit={handleSaveSchedule}
+            className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <CalendarPlus className="w-4 h-4 text-emerald-700" />
+                <h3 className="text-sm font-bold text-slate-900">
+                  {editingSchedId !== null
+                    ? 'Ubah Agenda Kegiatan'
+                    : 'Buat Agenda Kegiatan Baru'}
+                </h3>
+              </div>
+              {editingSchedId !== null && (
+                <button
+                  type="button"
+                  onClick={cancelEditSchedule}
+                  className="text-xs font-semibold text-slate-500 hover:text-slate-900 cursor-pointer"
+                >
+                  Batal Ubah
+                </button>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-2">
+                Pilih Jenis Agenda Kegiatan
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-1.5">
+                {allCategories.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => applyCategoryPreset(cat)}
+                    className={`h-9 px-3 rounded-lg border text-xs font-semibold text-left truncate transition-all cursor-pointer ${
+                      schedCat === cat
+                        ? 'bg-emerald-700 border-emerald-700 text-white shadow-xs'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    } ${cat === 'lainnya' ? 'col-span-2 sm:col-span-1 lg:col-span-2' : ''}`}
+                  >
+                    {CATEGORY_META[cat].shortLabel}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Judul Agenda / Kegiatan
+              </label>
+              <input
+                type="text"
+                required
+                value={schedTitle}
+                onChange={(e) => setSchedTitle(e.target.value)}
+                placeholder={AGENDA_PRESETS[schedCat].titleHint}
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Deskripsi / Keterangan Singkat
+              </label>
+              <textarea
+                rows={2}
+                value={schedDesc}
+                onChange={(e) => setSchedDesc(e.target.value)}
+                placeholder="Catatan agenda, pakaian dinas, atau perlengkapan peserta"
+                className="w-full p-3 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Tanggal
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={schedDate}
+                  onChange={(e) => setSchedDate(e.target.value)}
+                  className="w-full h-10 px-2.5 rounded-lg border border-slate-300 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Mulai (WIB)
+                </label>
+                <input
+                  type="time"
+                  required
+                  value={schedStart}
+                  onChange={(e) => setSchedStart(e.target.value)}
+                  className="w-full h-10 px-2.5 rounded-lg border border-slate-300 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Selesai
+                </label>
+                <input
+                  type="time"
+                  required
+                  value={schedEnd}
+                  onChange={(e) => setSchedEnd(e.target.value)}
+                  className="w-full h-10 px-2.5 rounded-lg border border-slate-300 text-xs font-mono"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Lokasi Pelaksanaan
+              </label>
+              <input
+                type="text"
+                required
+                value={schedLocation}
+                onChange={(e) => setSchedLocation(e.target.value)}
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Pengingat Otomatis
+                </label>
+                <select
+                  value={schedReminder}
+                  onChange={(e) => setSchedReminder(Number(e.target.value))}
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 text-xs bg-white"
+                >
+                  <option value={15}>15 menit sebelum</option>
+                  <option value={30}>30 menit sebelum</option>
+                  <option value={60}>60 menit sebelum</option>
+                  <option value={120}>2 jam sebelum</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Radius GPS (meter)
+                </label>
+                <input
+                  type="number"
+                  min={25}
+                  max={10000}
+                  disabled={!schedRequireGps}
+                  value={schedRadius}
+                  onChange={(e) => setSchedRadius(Number(e.target.value))}
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 text-xs font-mono disabled:bg-slate-50 disabled:text-slate-400"
+                />
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={schedRequireGps}
+                onChange={(e) => setSchedRequireGps(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300 text-emerald-600"
+              />
+              <span>Wajibkan verifikasi GPS dalam radius saat absen hadir</span>
+            </label>
+
+            {schedMsg && (
+              <p className="text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-2.5">
+                {schedMsg}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              className="w-full h-10 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>
+                {editingSchedId !== null
+                  ? 'Simpan Perubahan Agenda'
+                  : 'Terbitkan Agenda Kegiatan'}
+              </span>
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900">
+                  Daftar Agenda Terdaftar ({filteredSchedules.length})
+                </h3>
+              </div>
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                <button
+                  type="button"
+                  onClick={() => setSchedFilter('all')}
+                  className={`px-2.5 py-1 rounded-md text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                    schedFilter === 'all'
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Semua
+                </button>
+                {allCategories.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setSchedFilter(cat)}
+                    className={`px-2.5 py-1 rounded-md text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                      schedFilter === cat
+                        ? 'bg-emerald-700 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {CATEGORY_META[cat].shortLabel}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredSchedules.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500">
+                Belum ada agenda pada kategori ini. Gunakan formulir di samping untuk membuat agenda baru.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 max-h-[600px] overflow-y-auto">
+                {filteredSchedules.map((sc) => (
+                  <div
+                    key={sc.id}
+                    className={`p-4 flex items-start justify-between gap-4 hover:bg-slate-50/70 ${
+                      editingSchedId === sc.id ? 'bg-emerald-50/60' : ''
+                    }`}
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                        <span className="font-semibold text-emerald-700">
+                          {CATEGORY_META[sc.category]?.shortLabel}
+                        </span>
+                        <span>·</span>
+                        <span className="font-mono tabular-nums">
+                          {formatDateId(sc.event_date)} · {sc.start_time}–{sc.end_time} WIB
+                        </span>
+                        <span>·</span>
+                        <span>Pengingat {sc.reminder_minutes}m</span>
+                      </div>
+                      <p className="text-sm font-semibold text-slate-900">{sc.title}</p>
+                      {sc.description && (
+                        <p className="text-xs text-slate-600 line-clamp-2">
+                          {sc.description}
+                        </p>
+                      )}
+                      <p className="text-xs text-slate-500">
+                        {sc.location_name} ·{' '}
+                        {sc.require_gps === 1
+                          ? `GPS maks ${sc.radius_meters}m`
+                          : 'Tanpa batas jarak'}{' '}
+                        · {sc.attendee_count} hadir
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => startEditSchedule(sc)}
+                        aria-label="Ubah agenda"
+                        title="Ubah agenda"
+                        className="w-8 h-8 rounded-lg text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 flex items-center justify-center cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSchedule(sc.id)}
+                        aria-label="Hapus jadwal"
+                        title="Hapus jadwal"
+                        className="w-8 h-8 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 flex items-center justify-center cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {subTab === 'users' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <form
+            onSubmit={handleCreateUser}
+            className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-6 space-y-3.5"
+          >
+            <div className="flex items-center gap-2">
+              <UserPlus className="w-4 h-4 text-emerald-700" />
+              <h3 className="text-sm font-bold text-slate-900">
+                Tambah Akun Pegawai
+              </h3>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                NIP / NIK
+              </label>
+              <input
+                type="text"
+                required
+                minLength={5}
+                value={newNip}
+                onChange={(e) => setNewNip(e.target.value)}
+                placeholder="18 digit NIP atau 16 digit NIK"
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 text-xs font-mono"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Nama Lengkap &amp; Gelar
+              </label>
+              <input
+                type="text"
+                required
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="Nama pegawai"
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Jabatan
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newJabatan}
+                  onChange={(e) => setNewJabatan(e.target.value)}
+                  placeholder="Perawat / Bidan"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Unit / Poli
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newUnit}
+                  onChange={(e) => setNewUnit(e.target.value)}
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Status Kepegawaian
+                </label>
+                <select
+                  value={newStatusPeg}
+                  onChange={(e) => setNewStatusPeg(e.target.value)}
+                  className="w-full h-10 px-2.5 rounded-lg border border-slate-300 text-xs bg-white"
+                >
+                  <option value="PNS">PNS</option>
+                  <option value="PPPK">PPPK</option>
+                  <option value="BLUD">BLUD</option>
+                  <option value="Honorer">Honorer</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Level Akses
+                </label>
+                <select
+                  value={newRole}
+                  onChange={(e) => setNewRole(e.target.value as 'pegawai' | 'admin')}
+                  className="w-full h-10 px-2.5 rounded-lg border border-slate-300 text-xs bg-white"
+                >
+                  <option value="pegawai">Pegawai Biasa</option>
+                  <option value="admin">Admin</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Password Awal (min 6 karakter)
+              </label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Password login pegawai"
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm"
+              />
+            </div>
+
+            {userMsg && (
+              <p className="text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-2.5">
+                {userMsg}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              className="w-full h-10 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer"
+            >
+              Simpan Akun Pegawai
+            </button>
+          </form>
+
+          <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Daftar Pegawai &amp; Hak Akses ({users.length})
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Klik "Atur Password" untuk mengaktifkan NIP/NIK pegawai agar bisa langsung absen dari beranda depan.
+                </p>
+              </div>
+            </div>
+
+            {resetTarget && (
+              <form
+                onSubmit={handleResetPassword}
+                className="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center gap-2.5"
+              >
+                <span className="text-xs font-semibold text-slate-800">
+                  Atur password untuk {resetTarget.name} ({resetTarget.nip_nik}):
+                </span>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={resetPassValue}
+                  onChange={(e) => setResetPassValue(e.target.value)}
+                  placeholder="Password baru (min 6 karakter)"
+                  className="h-9 px-3 rounded-lg border border-slate-300 text-xs flex-1 min-w-[180px]"
+                />
+                <button
+                  type="submit"
+                  className="h-9 px-3.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Simpan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setResetTarget(null)}
+                  className="h-9 px-3 rounded-lg border border-slate-300 text-xs text-slate-700 cursor-pointer"
+                >
+                  Batal
+                </button>
+              </form>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                    <th className="py-3 px-4">Pegawai &amp; NIP/NIK</th>
+                    <th className="py-3 px-3">Unit / Status</th>
+                    <th className="py-3 px-3">Level Akses</th>
+                    <th className="py-3 px-3">Password</th>
+                    <th className="py-3 px-4 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {users.map((u) => (
+                    <tr key={u.id} className={!u.is_active ? 'opacity-55' : ''}>
+                      <td className="py-2.5 px-4">
+                        <p className="font-semibold text-slate-900">{u.name}</p>
+                        <p className="font-mono tabular-nums text-slate-500">
+                          {u.nip_nik}
+                        </p>
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-600">
+                        {u.unit_poli} · {u.status_pegawai}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <span
+                          className={`font-semibold ${
+                            u.role === 'admin' ? 'text-emerald-700' : 'text-slate-700'
+                          }`}
+                        >
+                          {u.role === 'admin' ? 'Admin' : 'Pegawai'}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <span
+                          className={
+                            u.has_password
+                              ? 'text-emerald-700 font-medium'
+                              : 'text-amber-700 font-medium'
+                          }
+                        >
+                          {u.has_password ? 'Aktif' : 'Belum Diatur'}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setResetTarget(u);
+                            setResetPassValue('');
+                          }}
+                          className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                          <span>Atur Password</span>
+                        </button>
+                        {u.id !== currentUser.id && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleRole(u)}
+                              className="font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                            >
+                              {u.role === 'admin' ? 'Jadikan Pegawai' : 'Jadikan Admin'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleActive(u)}
+                              className="font-semibold text-slate-500 hover:text-red-600 cursor-pointer"
+                            >
+                              {u.is_active ? 'Nonaktifkan' : 'Aktifkan'}
+                            </button>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {subTab === 'settings' && (
+        <form
+          onSubmit={handleSaveSettings}
+          className="bg-white border border-slate-200 rounded-2xl p-6 max-w-3xl space-y-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                Konfigurasi Titik Koordinat GPS &amp; Jam Kerja Puskesmas
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Menentukan batas radius absensi harian dan pengingat otomatis WIB.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleUseCurrentGpsForPuskesmas}
+              className="h-9 px-3.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Compass className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Gunakan GPS Saya Saat Ini</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Nama Instansi
+              </label>
+              <input
+                type="text"
+                value={formSettings.puskesmas_name}
+                onChange={(e) =>
+                  setFormSettings({ ...formSettings, puskesmas_name: e.target.value })
+                }
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Alamat Lengkap
+              </label>
+              <input
+                type="text"
+                value={formSettings.puskesmas_address}
+                onChange={(e) =>
+                  setFormSettings({ ...formSettings, puskesmas_address: e.target.value })
+                }
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Latitude Puskesmas
+              </label>
+              <input
+                type="number"
+                step="any"
+                value={formSettings.lat}
+                onChange={(e) =>
+                  setFormSettings({ ...formSettings, lat: Number(e.target.value) })
+                }
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm font-mono tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Longitude Puskesmas
+              </label>
+              <input
+                type="number"
+                step="any"
+                value={formSettings.lng}
+                onChange={(e) =>
+                  setFormSettings({ ...formSettings, lng: Number(e.target.value) })
+                }
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm font-mono tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Radius Geofence (meter)
+              </label>
+              <input
+                type="number"
+                min={25}
+                max={10000}
+                value={formSettings.radius_meters}
+                onChange={(e) =>
+                  setFormSettings({
+                    ...formSettings,
+                    radius_meters: Number(e.target.value),
+                  })
+                }
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm font-mono tabular-nums"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Buka Absen Masuk
+              </label>
+              <input
+                type="time"
+                value={formSettings.checkin_start}
+                onChange={(e) =>
+                  setFormSettings({ ...formSettings, checkin_start: e.target.value })
+                }
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Batas Tepat Waktu
+              </label>
+              <input
+                type="time"
+                value={formSettings.checkin_deadline}
+                onChange={(e) =>
+                  setFormSettings({ ...formSettings, checkin_deadline: e.target.value })
+                }
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Jam Absen Pulang
+              </label>
+              <input
+                type="time"
+                value={formSettings.checkout_start}
+                onChange={(e) =>
+                  setFormSettings({ ...formSettings, checkout_start: e.target.value })
+                }
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Pengingat (menit)
+              </label>
+              <input
+                type="number"
+                min={5}
+                max={180}
+                value={formSettings.reminder_minutes}
+                onChange={(e) =>
+                  setFormSettings({
+                    ...formSettings,
+                    reminder_minutes: Number(e.target.value),
+                  })
+                }
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm font-mono"
+              />
+            </div>
+          </div>
+
+          {settingsMsg && (
+            <p className="text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-3">
+              {settingsMsg}
+            </p>
+          )}
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={savingSettings}
+              className="h-10 px-5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+            >
+              {savingSettings ? 'Menyimpan...' : 'Simpan Pengaturan'}
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+};

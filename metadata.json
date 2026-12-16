@@ -1,0 +1,6 @@
+{
+  "name": "SIPRESENSI Puskesmas Kebonagung Pacitan",
+  "description": "Sistem presensi pegawai berbasis GPS, absensi apel, rapat, PHBN, kegiatan puskesmas, pengingat jadwal otomatis, statistik kehadiran, dan ekspor Excel untuk UPT Puskesmas Kebonagung Pacitan.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

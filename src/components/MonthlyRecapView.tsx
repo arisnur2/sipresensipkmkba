@@ -1,0 +1,323 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { FileSpreadsheet, Search } from 'lucide-react';
+import { apiFetch, downloadExcelFile } from '../api';
+import {
+  MONTH_NAMES_ID,
+  type MonthlyRecapResponse,
+  type SafeUser,
+} from '../types';
+import { AttendanceCharts } from './AttendanceCharts';
+
+interface MonthlyRecapViewProps {
+  user: SafeUser;
+  initialYear: number;
+  initialMonth: number;
+}
+
+export const MonthlyRecapView: React.FC<MonthlyRecapViewProps> = ({
+  user,
+  initialYear,
+  initialMonth,
+}) => {
+  const [year, setYear] = useState(initialYear);
+  const [month, setMonth] = useState(initialMonth);
+  const [search, setSearch] = useState('');
+  const [scope, setScope] = useState<'auto' | 'me'>(
+    user.role === 'admin' ? 'auto' : 'me'
+  );
+  const [recap, setRecap] = useState<MonthlyRecapResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadRecap = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await apiFetch<MonthlyRecapResponse>(
+        `/api/reports/monthly?year=${year}&month=${month}&scope=${scope}`
+      );
+      setRecap(data);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Gagal memuat rekapitulasi bulanan.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [year, month, scope]);
+
+  useEffect(() => {
+    loadRecap();
+  }, [loadRecap]);
+
+  const handleExport = async () => {
+    setExporting(true);
+    setError(null);
+    try {
+      await downloadExcelFile(year, month, scope);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal mengunduh Excel.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const filteredEmployees = useMemo(() => {
+    if (!recap) return [];
+    const q = search.trim().toLowerCase();
+    if (!q) return recap.employees;
+    return recap.employees.filter(
+      (e) =>
+        e.name.toLowerCase().includes(q) ||
+        e.nip_nik.toLowerCase().includes(q) ||
+        e.unit_poli.toLowerCase().includes(q)
+    );
+  }, [recap, search]);
+
+  const yearOptions = [initialYear - 1, initialYear, initialYear + 1];
+
+  return (
+    <div className="space-y-6">
+      {/* Toolbar Header */}
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-bold text-slate-900">
+            Rekapitulasi Laporan Bulanan &amp; Statistik Kehadiran
+          </h2>
+          <p className="text-sm text-slate-600 mt-1">
+            Dihitung otomatis dari absensi harian GPS, apel, rapat, PHBN, kerja bhakti, senam pagi, wisata, dan kegiatan lainnya.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {user.role === 'admin' && (
+            <div className="flex items-center p-1 bg-slate-100 rounded-lg">
+              <button
+                type="button"
+                onClick={() => setScope('auto')}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                  scope === 'auto'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600'
+                }`}
+              >
+                Semua Pegawai
+              </button>
+              <button
+                type="button"
+                onClick={() => setScope('me')}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                  scope === 'me'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600'
+                }`}
+              >
+                Rekap Saya
+              </button>
+            </div>
+          )}
+
+          <select
+            aria-label="Pilih Bulan"
+            value={month}
+            onChange={(e) => setMonth(Number(e.target.value))}
+            className="h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+          >
+            {MONTH_NAMES_ID.map((mName, idx) => (
+              <option key={mName} value={idx + 1}>
+                {mName}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Pilih Tahun"
+            value={year}
+            onChange={(e) => setYear(Number(e.target.value))}
+            className="h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs font-mono tabular-nums font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+          >
+            {yearOptions.map((y) => (
+              <option key={y} value={y}>
+                {y}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={handleExport}
+            disabled={exporting || loading}
+            className="h-10 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>{exporting ? 'Menyiapkan Excel...' : 'Ekspor Excel (.xlsx)'}</span>
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700">
+          {error}
+        </div>
+      )}
+
+      {loading || !recap ? (
+        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-500">
+          Menghitung rekapitulasi absensi bulanan...
+        </div>
+      ) : (
+        <>
+          {/* Summary KPI Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+              <p className="text-xs text-slate-500">Rata-rata Kehadiran</p>
+              <p className="text-2xl font-bold font-mono tabular-nums text-emerald-700">
+                {recap.totals.avg_attendance_pct}%
+              </p>
+              <p className="text-xs text-slate-500 font-mono tabular-nums">
+                {recap.working_days_elapsed}/{recap.total_working_days_in_month} hari kerja
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+              <p className="text-xs text-slate-500">Total Tepat Waktu</p>
+              <p className="text-2xl font-bold font-mono tabular-nums text-slate-900">
+                {recap.totals.total_tepat_waktu}
+              </p>
+              <p className="text-xs text-slate-500">Catatan hadir sebelum batas</p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+              <p className="text-xs text-slate-500">Terlambat / Tugas Luar</p>
+              <p className="text-2xl font-bold font-mono tabular-nums text-slate-900">
+                {recap.totals.total_terlambat} / {recap.totals.total_tugas_luar}
+              </p>
+              <p className="text-xs text-slate-500">
+                Izin &amp; Sakit: {recap.totals.total_izin_sakit}
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+              <p className="text-xs text-slate-500">Presensi Kegiatan</p>
+              <p className="text-2xl font-bold font-mono tabular-nums text-slate-900">
+                {recap.totals.total_activity_checkins}
+              </p>
+              <p className="text-xs text-slate-500">Apel, Rapat, PHBN &amp; Lainnya</p>
+            </div>
+          </div>
+
+          {/* Interactive Statistics Charts */}
+          <AttendanceCharts recap={recap} />
+
+          {/* Recap Spreadsheet Table */}
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Tabel Rekapitulasi Bulanan ({MONTH_NAMES_ID[month - 1]} {year})
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Menampilkan {filteredEmployees.length} pegawai · Termasuk rekap kegiatan Puskesmas.
+                </p>
+              </div>
+              {recap.employees.length > 1 && (
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Cari nama, NIP, atau unit..."
+                    className="w-full h-9 pl-9 pr-3 rounded-lg border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                    <th className="py-3 px-4">Pegawai &amp; NIP/NIK</th>
+                    <th className="py-3 px-3">Unit</th>
+                    <th className="py-3 px-2.5 text-right">Hadir</th>
+                    <th className="py-3 px-2.5 text-right">Tepat</th>
+                    <th className="py-3 px-2.5 text-right">Telat</th>
+                    <th className="py-3 px-2.5 text-right">DL</th>
+                    <th className="py-3 px-2.5 text-right">Izin</th>
+                    <th className="py-3 px-2.5 text-right">Jam</th>
+                    <th className="py-3 px-2.5 text-right">Apel</th>
+                    <th className="py-3 px-2.5 text-right">Rapat</th>
+                    <th className="py-3 px-2.5 text-right">PHBN</th>
+                    <th className="py-3 px-2.5 text-right">Bhakti</th>
+                    <th className="py-3 px-2.5 text-right">Senam</th>
+                    <th className="py-3 px-2.5 text-right">Wisata</th>
+                    <th className="py-3 px-2.5 text-right">Lainnya</th>
+                    <th className="py-3 px-4 text-right">% Hadir</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {filteredEmployees.map((emp) => (
+                    <tr key={emp.user_id} className="hover:bg-slate-50/80">
+                      <td className="py-2.5 px-4">
+                        <p className="font-semibold text-slate-900 whitespace-nowrap">
+                          {emp.name}
+                        </p>
+                        <p className="font-mono tabular-nums text-[11px] text-slate-500">
+                          {emp.nip_nik}
+                        </p>
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
+                        {emp.unit_poli}
+                      </td>
+                      <td className="py-2.5 px-2.5 font-mono tabular-nums text-right font-semibold text-slate-900">
+                        {emp.hadir_harian}
+                      </td>
+                      <td className="py-2.5 px-2.5 font-mono tabular-nums text-right text-emerald-700">
+                        {emp.tepat_waktu}
+                      </td>
+                      <td className="py-2.5 px-2.5 font-mono tabular-nums text-right text-amber-700">
+                        {emp.terlambat}
+                      </td>
+                      <td className="py-2.5 px-2.5 font-mono tabular-nums text-right text-sky-700">
+                        {emp.tugas_luar}
+                      </td>
+                      <td className="py-2.5 px-2.5 font-mono tabular-nums text-right text-slate-600">
+                        {emp.izin_sakit}
+                      </td>
+                      <td className="py-2.5 px-2.5 font-mono tabular-nums text-right text-slate-700">
+                        {emp.total_jam_kerja}
+                      </td>
+                      <td className="py-2.5 px-2.5 font-mono tabular-nums text-right text-slate-700">
+                        {emp.apel_hadir}
+                      </td>
+                      <td className="py-2.5 px-2.5 font-mono tabular-nums text-right text-slate-700">
+                        {emp.rapat_hadir}
+                      </td>
+                      <td className="py-2.5 px-2.5 font-mono tabular-nums text-right text-slate-700">
+                        {emp.phbn_hadir}
+                      </td>
+                      <td className="py-2.5 px-2.5 font-mono tabular-nums text-right text-slate-700">
+                        {emp.kerja_bhakti_hadir}
+                      </td>
+                      <td className="py-2.5 px-2.5 font-mono tabular-nums text-right text-slate-700">
+                        {emp.senam_pagi_hadir}
+                      </td>
+                      <td className="py-2.5 px-2.5 font-mono tabular-nums text-right text-slate-700">
+                        {emp.wisata_hadir}
+                      </td>
+                      <td className="py-2.5 px-2.5 font-mono tabular-nums text-right text-slate-700">
+                        {emp.lainnya_hadir}
+                      </td>
+                      <td className="py-2.5 px-4 font-mono tabular-nums text-right font-bold text-slate-900">
+                        {emp.persentase_kehadiran}%
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,1562 @@
+import {
+  constantTimeStringEquals,
+  hashPassword,
+  signAuthToken,
+  verifyAuthToken,
+  verifyPassword,
+} from './crypto.ts';
+import {
+  computeMonthlyRecap,
+  getJakartaNow,
+  getOrCreateSessionSecret,
+  getSettings,
+  hasClaimedAdmin,
+  haversineDistanceMeters,
+  seedDemoData,
+  toSafeUser,
+  updateSettings,
+} from './db.ts';
+import { generateMonthlyExcelBytes } from './excel.ts';
+import type {
+  ActivityCategory,
+  DailyAttendanceRow,
+  DailyStatus,
+  ScheduleRow,
+  UserRole,
+  UserRow,
+  WorkerEnv,
+} from './types.ts';
+
+const VALID_CATEGORIES = new Set<ActivityCategory>([
+  'apel',
+  'rapat',
+  'phbn',
+  'kerja_bhakti',
+  'senam_pagi',
+  'wisata',
+  'lainnya',
+]);
+
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+async function readJson(request: Request): Promise<Record<string, unknown>> {
+  try {
+    const parsed = (await request.json()) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    return {};
+  } catch {
+    return {};
+  }
+}
+
+function getEnvAdminPasscode(env: WorkerEnv): string {
+  return (env.ADMIN_PASSCODE || '').trim();
+}
+
+function getEnvAdminNip(env: WorkerEnv): string {
+  return (env.ADMIN_NIP || '').trim();
+}
+
+async function requireAuth(
+  request: Request,
+  env: WorkerEnv
+): Promise<{ user: UserRow } | { error: Response }> {
+  const authHeader = request.headers.get('Authorization') || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) {
+    return {
+      error: json({ error: 'Sesi login tidak ditemukan. Silakan masuk kembali.' }, 401),
+    };
+  }
+
+  const secret = await getOrCreateSessionSecret(env.DB, env);
+  const payload = await verifyAuthToken(token, secret);
+  if (!payload) {
+    return {
+      error: json({ error: 'Sesi telah berakhir atau tidak valid.' }, 401),
+    };
+  }
+
+  const user = await env.DB.prepare('SELECT * FROM users WHERE id = ? AND is_active = 1')
+    .bind(payload.uid)
+    .first<UserRow>();
+
+  if (!user) {
+    return {
+      error: json({ error: 'Akun pegawai tidak ditemukan atau nonaktif.' }, 401),
+    };
+  }
+
+  return { user };
+}
+
+function requireAdmin(user: UserRow): Response | null {
+  if (user.role !== 'admin') {
+    return json({ error: 'Akses ditolak. Fitur ini khusus Admin Puskesmas.' }, 403);
+  }
+  return null;
+}
+
+function toMinutes(hm: string): number {
+  const [h, m] = hm.split(':').map(Number);
+  return h * 60 + m;
+}
+
+async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Response> {
+  const path = url.pathname;
+  const method = request.method.toUpperCase();
+
+  // Health endpoint
+  if (method === 'GET' && path === '/api/health') {
+    return json({ ok: true, runtime: 'cloudflare-workers-d1' });
+  }
+
+  // Public auth status check
+  if (method === 'GET' && path === '/api/auth/status') {
+    const envPasscodeSet = getEnvAdminPasscode(env).length > 0;
+    const claimed = await hasClaimedAdmin(env.DB);
+    const needsSetup = !envPasscodeSet && !claimed;
+    const settings = await getSettings(env.DB);
+    return json({
+      needsSetup,
+      envAdminConfigured: envPasscodeSet,
+      puskesmasName: settings.puskesmas_name,
+      puskesmasAddress: settings.puskesmas_address,
+    });
+  }
+
+  // Public front-dashboard attendance options
+  if (method === 'GET' && path === '/api/public/attendance-options') {
+    const settings = await getSettings(env.DB);
+    const now = getJakartaNow();
+    const schedRes = await env.DB.prepare(
+      `SELECT id, category, title, description, event_date, start_time, end_time, location_name, require_gps, radius_meters, reminder_minutes
+       FROM schedules
+       WHERE event_date >= ?
+       ORDER BY event_date ASC, start_time ASC
+       LIMIT 25`
+    )
+      .bind(now.dateStr)
+      .all<ScheduleRow>();
+
+    const activeSchedules = schedRes.results;
+    const nowMin = toMinutes(now.hmStr);
+
+    const publicReminders: Array<{
+      id: string;
+      title: string;
+      time: string;
+      message: string;
+    }> = [];
+
+    if (settings.workdays.includes(now.weekday)) {
+      const inStart = toMinutes(settings.checkin_start);
+      const inDeadline = toMinutes(settings.checkin_deadline);
+      const outStart = toMinutes(settings.checkout_start);
+      if (nowMin >= inStart - settings.reminder_minutes && nowMin <= inDeadline + 60) {
+        publicReminders.push({
+          id: 'pub-daily-in',
+          title: 'Absen Masuk Harian (GPS)',
+          time: `${settings.checkin_start}–${settings.checkin_deadline} WIB`,
+          message:
+            nowMin <= inDeadline
+              ? `Jadwal absen masuk sebelum ${settings.checkin_deadline} WIB.`
+              : `Batas tepat waktu (${settings.checkin_deadline} WIB) sudah lewat. Segera catat absen masuk.`,
+        });
+      }
+      if (nowMin >= outStart - settings.reminder_minutes) {
+        publicReminders.push({
+          id: 'pub-daily-out',
+          title: 'Absen Pulang Harian (GPS)',
+          time: `Mulai ${settings.checkout_start} WIB`,
+          message: `Jadwal absen pulang mulai pukul ${settings.checkout_start} WIB.`,
+        });
+      }
+    }
+
+    for (const sc of activeSchedules) {
+      if (sc.event_date !== now.dateStr) continue;
+      const startMin = toMinutes(sc.start_time);
+      const endMin = toMinutes(sc.end_time);
+      if (nowMin >= startMin - sc.reminder_minutes && nowMin <= endMin + 30) {
+        publicReminders.push({
+          id: `pub-sched-${sc.id}`,
+          title: sc.title,
+          time: `${sc.start_time}–${sc.end_time} WIB`,
+          message: `Lokasi: ${sc.location_name}`,
+        });
+      }
+    }
+
+    return json({
+      settings: {
+        puskesmas_name: settings.puskesmas_name,
+        puskesmas_address: settings.puskesmas_address,
+        lat: settings.lat,
+        lng: settings.lng,
+        radius_meters: settings.radius_meters,
+        checkin_start: settings.checkin_start,
+        checkin_deadline: settings.checkin_deadline,
+        checkout_start: settings.checkout_start,
+      },
+      serverNow: now,
+      activeSchedules,
+      publicReminders,
+    });
+  }
+
+  // Direct front-dashboard attendance without full portal login
+  if (method === 'POST' && path === '/api/public/quick-attendance') {
+    const body = await readJson(request);
+    const {
+      nip_nik,
+      password,
+      action_type,
+      schedule_id,
+      status_mode,
+      lat,
+      lng,
+      accuracy,
+      note,
+    } = body;
+
+    const cleanNip = typeof nip_nik === 'string' ? nip_nik.trim() : '';
+    const cleanPass = typeof password === 'string' ? password : '';
+    if (!cleanNip || !cleanPass) {
+      return json({ error: 'NIP / NIK dan Password wajib diisi.' }, 400);
+    }
+
+    const user = await env.DB.prepare('SELECT * FROM users WHERE nip_nik = ?')
+      .bind(cleanNip)
+      .first<UserRow>();
+
+    if (!user) {
+      return json({ error: 'NIP / NIK atau Password salah.' }, 401);
+    }
+    if (user.is_active !== 1) {
+      return json({ error: 'Akun pegawai ini sedang dinonaktifkan oleh Admin.' }, 403);
+    }
+
+    const envPasscode = getEnvAdminPasscode(env);
+    const envAdminNip = getEnvAdminNip(env);
+    const envAuthorized =
+      envPasscode.length > 0 &&
+      user.role === 'admin' &&
+      (!envAdminNip || cleanNip === envAdminNip) &&
+      (await constantTimeStringEquals(cleanPass, envPasscode));
+
+    if (!envAuthorized) {
+      if (!user.password_hash) {
+        return json(
+          {
+            error:
+              'Password akun Anda belum diaktifkan. Hubungi Admin Tata Usaha untuk aktivasi password.',
+          },
+          401
+        );
+      }
+      if (!(await verifyPassword(cleanPass, user.password_hash))) {
+        return json({ error: 'NIP / NIK atau Password salah.' }, 401);
+      }
+    }
+
+    const now = getJakartaNow();
+    const settings = await getSettings(env.DB);
+    const cleanNote = typeof note === 'string' ? note.trim().slice(0, 300) : null;
+    const numLat = lat !== null && lat !== undefined ? Number(lat) : NaN;
+    const numLng = lng !== null && lng !== undefined ? Number(lng) : NaN;
+    const numAcc = accuracy !== null && accuracy !== undefined ? Number(accuracy) : null;
+
+    if (action_type === 'daily_in') {
+      const mode = typeof status_mode === 'string' ? status_mode : 'Hadir';
+      const existing = await env.DB.prepare(
+        'SELECT * FROM daily_attendance WHERE user_id = ? AND attendance_date = ?'
+      )
+        .bind(user.id, now.dateStr)
+        .first<DailyAttendanceRow>();
+
+      if (existing) {
+        return json(
+          {
+            error: `${user.name} sudah mencatat Absen Masuk hari ini pada pukul ${existing.check_in_time} WIB (${existing.check_in_status}).`,
+          },
+          409
+        );
+      }
+
+      if (mode === 'Izin' || mode === 'Sakit') {
+        if (!cleanNote || cleanNote.length < 5) {
+          return json(
+            {
+              error: 'Mohon isi alasan/keterangan minimal 5 karakter untuk Izin atau Sakit.',
+            },
+            400
+          );
+        }
+        await env.DB.prepare(
+          `INSERT INTO daily_attendance
+           (user_id, attendance_date, check_in_time, check_in_lat, check_in_lng, check_in_distance_m, check_in_accuracy_m, check_in_status, check_in_note, created_at)
+           VALUES (?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?)`
+        )
+          .bind(user.id, now.dateStr, now.timeStr, mode, cleanNote, `${now.dateStr} ${now.timeStr}`)
+          .run();
+
+        return json(
+          {
+            ok: true,
+            employee_name: user.name,
+            unit_poli: user.unit_poli,
+            jabatan: user.jabatan,
+            action_label: `Absen Harian (${mode})`,
+            status: mode,
+            timestamp_wib: `${now.dateStr} ${now.timeStr} WIB`,
+            distance_m: null,
+          },
+          201
+        );
+      }
+
+      if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) {
+        return json({ error: 'Koordinat GPS wajib aktif untuk Absen Masuk.' }, 400);
+      }
+      const distanceM = haversineDistanceMeters(numLat, numLng, settings.lat, settings.lng);
+
+      let finalStatus: DailyStatus =
+        now.hmStr > settings.checkin_deadline ? 'Terlambat' : 'Tepat Waktu';
+
+      if (mode === 'Tugas Luar') {
+        if (!cleanNote || cleanNote.length < 5) {
+          return json({ error: 'Isi lokasi/uraian Tugas Luar minimal 5 karakter.' }, 400);
+        }
+        finalStatus = 'Tugas Luar';
+      } else if (distanceM > settings.radius_meters) {
+        return json(
+          {
+            error: `Lokasi Anda berjarak ${distanceM} m dari ${settings.puskesmas_name} (maksimal radius ${settings.radius_meters} m). Pilih "Tugas Luar" jika bertugas di lapangan.`,
+          },
+          400
+        );
+      }
+
+      await env.DB.prepare(
+        `INSERT INTO daily_attendance
+         (user_id, attendance_date, check_in_time, check_in_lat, check_in_lng, check_in_distance_m, check_in_accuracy_m, check_in_status, check_in_note, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          user.id,
+          now.dateStr,
+          now.timeStr,
+          numLat,
+          numLng,
+          distanceM,
+          numAcc,
+          finalStatus,
+          cleanNote,
+          `${now.dateStr} ${now.timeStr}`
+        )
+        .run();
+
+      return json(
+        {
+          ok: true,
+          employee_name: user.name,
+          unit_poli: user.unit_poli,
+          jabatan: user.jabatan,
+          action_label: 'Absen Masuk Harian (GPS)',
+          status: finalStatus,
+          timestamp_wib: `${now.dateStr} ${now.timeStr} WIB`,
+          distance_m: distanceM,
+        },
+        201
+      );
+    }
+
+    if (action_type === 'daily_out') {
+      const existing = await env.DB.prepare(
+        'SELECT * FROM daily_attendance WHERE user_id = ? AND attendance_date = ?'
+      )
+        .bind(user.id, now.dateStr)
+        .first<DailyAttendanceRow>();
+
+      if (!existing) {
+        return json({ error: `${user.name} belum melakukan Absen Masuk hari ini.` }, 400);
+      }
+      if (existing.check_in_status === 'Izin' || existing.check_in_status === 'Sakit') {
+        return json(
+          { error: 'Status hari ini Izin/Sakit, tidak perlu Absen Pulang.' },
+          400
+        );
+      }
+      if (existing.check_out_time) {
+        return json(
+          {
+            error: `${user.name} sudah mencatat Absen Pulang hari ini pukul ${existing.check_out_time} WIB.`,
+          },
+          409
+        );
+      }
+      if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) {
+        return json({ error: 'Koordinat GPS wajib aktif untuk Absen Pulang.' }, 400);
+      }
+      const distanceM = haversineDistanceMeters(numLat, numLng, settings.lat, settings.lng);
+      if (
+        existing.check_in_status !== 'Tugas Luar' &&
+        distanceM > settings.radius_meters &&
+        !cleanNote
+      ) {
+        return json(
+          {
+            error: `Jarak GPS ${distanceM} m di luar radius ${settings.radius_meters} m. Isi keterangan jika pulang dari tugas lapangan.`,
+          },
+          400
+        );
+      }
+
+      await env.DB.prepare(
+        `UPDATE daily_attendance
+         SET check_out_time = ?, check_out_lat = ?, check_out_lng = ?, check_out_distance_m = ?, check_out_note = ?
+         WHERE id = ?`
+      )
+        .bind(now.timeStr, numLat, numLng, distanceM, cleanNote, existing.id)
+        .run();
+
+      return json({
+        ok: true,
+        employee_name: user.name,
+        unit_poli: user.unit_poli,
+        jabatan: user.jabatan,
+        action_label: 'Absen Pulang Harian (GPS)',
+        status: 'Pulang Tercatat',
+        timestamp_wib: `${now.dateStr} ${now.timeStr} WIB`,
+        distance_m: distanceM,
+      });
+    }
+
+    if (action_type === 'activity') {
+      const schedId = Number(schedule_id);
+      if (!Number.isInteger(schedId)) {
+        return json({ error: 'Pilih agenda kegiatan terlebih dahulu.' }, 400);
+      }
+      const schedule = await env.DB.prepare('SELECT * FROM schedules WHERE id = ?')
+        .bind(schedId)
+        .first<ScheduleRow>();
+      if (!schedule) {
+        return json({ error: 'Jadwal kegiatan tidak ditemukan.' }, 404);
+      }
+
+      const existing = await env.DB.prepare(
+        'SELECT * FROM activity_attendance WHERE schedule_id = ? AND user_id = ?'
+      )
+        .bind(schedId, user.id)
+        .first();
+      if (existing) {
+        return json(
+          { error: `${user.name} sudah mengisi absensi untuk "${schedule.title}".` },
+          409
+        );
+      }
+
+      const cleanStatus =
+        status_mode === 'Izin' || status_mode === 'Tugas Luar' ? status_mode : 'Hadir';
+      const targetLat = schedule.custom_lat ?? settings.lat;
+      const targetLng = schedule.custom_lng ?? settings.lng;
+      const distanceM =
+        Number.isFinite(numLat) && Number.isFinite(numLng)
+          ? haversineDistanceMeters(numLat, numLng, targetLat, targetLng)
+          : null;
+
+      if (schedule.require_gps === 1 && cleanStatus === 'Hadir') {
+        if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) {
+          return json({ error: 'Kegiatan ini memerlukan lokasi GPS aktif.' }, 400);
+        }
+        if (distanceM !== null && distanceM > schedule.radius_meters) {
+          return json(
+            {
+              error: `Jarak GPS ${distanceM} m di luar radius kegiatan (maks ${schedule.radius_meters} m).`,
+            },
+            400
+          );
+        }
+      }
+
+      if (
+        (cleanStatus === 'Izin' || cleanStatus === 'Tugas Luar') &&
+        (!cleanNote || cleanNote.length < 4)
+      ) {
+        return json(
+          { error: 'Mohon isi keterangan singkat untuk status Izin atau Tugas Luar.' },
+          400
+        );
+      }
+
+      const checkedAt = `${now.dateStr} ${now.timeStr}`;
+      await env.DB.prepare(
+        `INSERT INTO activity_attendance
+         (schedule_id, user_id, category, status, checked_in_at, lat, lng, distance_m, accuracy_m, note)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          schedId,
+          user.id,
+          schedule.category,
+          cleanStatus,
+          checkedAt,
+          Number.isFinite(numLat) ? numLat : null,
+          Number.isFinite(numLng) ? numLng : null,
+          distanceM,
+          numAcc,
+          cleanNote
+        )
+        .run();
+
+      return json(
+        {
+          ok: true,
+          employee_name: user.name,
+          unit_poli: user.unit_poli,
+          jabatan: user.jabatan,
+          action_label: schedule.title,
+          status: cleanStatus,
+          timestamp_wib: `${checkedAt} WIB`,
+          distance_m: distanceM,
+        },
+        201
+      );
+    }
+
+    return json({ error: 'Pilihan jenis absen tidak valid.' }, 400);
+  }
+
+  // First-run admin claim bootstrap (atomic single-statement claim guard)
+  if (method === 'POST' && path === '/api/auth/setup-admin') {
+    if (getEnvAdminPasscode(env).length > 0) {
+      return json({ error: 'Konfigurasi admin dikelola oleh environment server.' }, 403);
+    }
+
+    const body = await readJson(request);
+    const { nip_nik, name, jabatan, password, seed_demo } = body;
+    const cleanNip = typeof nip_nik === 'string' ? nip_nik.trim() : '';
+    const cleanName = typeof name === 'string' ? name.trim() : '';
+    const cleanJabatan =
+      typeof jabatan === 'string' && jabatan.trim()
+        ? jabatan.trim()
+        : 'Kepala Sub Bagian Tata Usaha';
+    const cleanPassword = typeof password === 'string' ? password : '';
+
+    if (cleanNip.length < 5 || cleanNip.length > 32) {
+      return json({ error: 'NIP / NIK harus terdiri dari 5 hingga 32 karakter.' }, 400);
+    }
+    if (cleanName.length < 3 || cleanName.length > 100) {
+      return json({ error: 'Nama lengkap minimal 3 karakter.' }, 400);
+    }
+    if (cleanPassword.length < 6) {
+      return json({ error: 'Password minimal 6 karakter.' }, 400);
+    }
+
+    const now = getJakartaNow();
+    const createdAt = `${now.dateStr} ${now.timeStr}`;
+    const pwHash = await hashPassword(cleanPassword);
+
+    try {
+      const insertRes = await env.DB.prepare(
+        `INSERT INTO users (nip_nik, name, jabatan, unit_poli, status_pegawai, role, password_hash, is_active, created_at)
+         SELECT ?, ?, ?, 'Tata Usaha', 'PNS', 'admin', ?, 1, ?
+         WHERE NOT EXISTS (
+           SELECT 1 FROM users WHERE role = 'admin' AND password_hash IS NOT NULL AND is_active = 1
+         )`
+      )
+        .bind(cleanNip, cleanName, cleanJabatan, pwHash, createdAt)
+        .run();
+
+      if (!insertRes.meta.changes) {
+        return json(
+          {
+            error:
+              'Akun admin sudah diklaim sebelumnya. Silakan login menggunakan NIP / NIK.',
+          },
+          403
+        );
+      }
+
+      const newAdminId = Number(insertRes.meta.last_row_id);
+      if (seed_demo !== false) {
+        await seedDemoData(env.DB, newAdminId);
+      }
+
+      const adminUser = await env.DB.prepare('SELECT * FROM users WHERE id = ?')
+        .bind(newAdminId)
+        .first<UserRow>();
+      if (!adminUser) {
+        return json({ error: 'Gagal memuat akun admin baru.' }, 500);
+      }
+
+      const secret = await getOrCreateSessionSecret(env.DB, env);
+      const token = await signAuthToken(
+        {
+          uid: adminUser.id,
+          nip: adminUser.nip_nik,
+          role: adminUser.role,
+        },
+        secret
+      );
+
+      return json({ token, user: toSafeUser(adminUser) }, 201);
+    } catch {
+      return json({ error: 'NIP / NIK sudah terdaftar atau data tidak valid.' }, 400);
+    }
+  }
+
+  // Login with NIP / NIK + Password
+  if (method === 'POST' && path === '/api/auth/login') {
+    const body = await readJson(request);
+    const { nip_nik, password } = body;
+    const cleanNip = typeof nip_nik === 'string' ? nip_nik.trim() : '';
+    const cleanPass = typeof password === 'string' ? password : '';
+
+    if (!cleanNip || !cleanPass) {
+      return json({ error: 'NIP / NIK dan Password wajib diisi.' }, 400);
+    }
+
+    const envPasscode = getEnvAdminPasscode(env);
+    const envAdminNip = getEnvAdminNip(env);
+
+    let user = await env.DB.prepare('SELECT * FROM users WHERE nip_nik = ?')
+      .bind(cleanNip)
+      .first<UserRow>();
+
+    if (envPasscode.length > 0) {
+      const nipMatchesEnv = !envAdminNip || cleanNip === envAdminNip;
+      if (nipMatchesEnv && (await constantTimeStringEquals(cleanPass, envPasscode))) {
+        if (!user) {
+          const now = getJakartaNow();
+          const info = await env.DB.prepare(
+            `INSERT INTO users (nip_nik, name, jabatan, unit_poli, status_pegawai, role, password_hash, is_active, created_at)
+             VALUES (?, 'Administrator Puskesmas', 'Admin Kepegawaian', 'Tata Usaha', 'PNS', 'admin', NULL, 1, ?)`
+          )
+            .bind(cleanNip, `${now.dateStr} ${now.timeStr}`)
+            .run();
+          const newId = Number(info.meta.last_row_id);
+          await seedDemoData(env.DB, newId);
+          user = await env.DB.prepare('SELECT * FROM users WHERE id = ?')
+            .bind(newId)
+            .first<UserRow>();
+        } else if (user.role !== 'admin') {
+          return json({ error: 'NIP / NIK atau Password salah.' }, 401);
+        }
+
+        if (!user || user.is_active !== 1) {
+          return json({ error: 'Akun pegawai ini sedang dinonaktifkan.' }, 403);
+        }
+
+        const secret = await getOrCreateSessionSecret(env.DB, env);
+        const token = await signAuthToken(
+          {
+            uid: user.id,
+            nip: user.nip_nik,
+            role: user.role,
+          },
+          secret
+        );
+        return json({ token, user: toSafeUser(user) });
+      }
+    }
+
+    if (!user) {
+      return json({ error: 'NIP / NIK atau Password salah.' }, 401);
+    }
+    if (user.is_active !== 1) {
+      return json({ error: 'Akun pegawai ini sedang dinonaktifkan oleh Admin.' }, 403);
+    }
+    if (!user.password_hash) {
+      return json(
+        {
+          error:
+            'Akun ini belum memiliki password aktif. Hubungi Admin Tata Usaha untuk aktivasi password.',
+        },
+        401
+      );
+    }
+    if (!(await verifyPassword(cleanPass, user.password_hash))) {
+      return json({ error: 'NIP / NIK atau Password salah.' }, 401);
+    }
+
+    const secret = await getOrCreateSessionSecret(env.DB, env);
+    const token = await signAuthToken(
+      {
+        uid: user.id,
+        nip: user.nip_nik,
+        role: user.role,
+      },
+      secret
+    );
+
+    return json({ token, user: toSafeUser(user) });
+  }
+
+  // All routes below require authentication
+  const authResult = await requireAuth(request, env);
+  if ('error' in authResult) {
+    return authResult.error;
+  }
+  const currentUser = authResult.user;
+
+  if (method === 'GET' && path === '/api/auth/me') {
+    return json({ user: toSafeUser(currentUser) });
+  }
+
+  if (method === 'POST' && path === '/api/auth/change-password') {
+    const body = await readJson(request);
+    const { current_password, new_password } = body;
+    if (typeof new_password !== 'string' || new_password.length < 6) {
+      return json({ error: 'Password baru minimal 6 karakter.' }, 400);
+    }
+    if (
+      currentUser.password_hash &&
+      !(await verifyPassword(String(current_password || ''), currentUser.password_hash))
+    ) {
+      return json({ error: 'Password lama tidak sesuai.' }, 400);
+    }
+    const nextHash = await hashPassword(new_password);
+    await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+      .bind(nextHash, currentUser.id)
+      .run();
+    return json({ ok: true, message: 'Password berhasil diperbarui.' });
+  }
+
+  if (method === 'GET' && path === '/api/settings') {
+    const settings = await getSettings(env.DB);
+    return json({
+      settings,
+      serverNow: getJakartaNow(),
+    });
+  }
+
+  if (method === 'PUT' && path === '/api/settings') {
+    const adminErr = requireAdmin(currentUser);
+    if (adminErr) return adminErr;
+    const body = await readJson(request);
+    const updated = await updateSettings(env.DB, body);
+    return json({ settings: updated });
+  }
+
+  if (method === 'GET' && path === '/api/reminders') {
+    const uid = currentUser.id;
+    const now = getJakartaNow();
+    const settings = await getSettings(env.DB);
+
+    const [todayDaily, todaySchedRes, upcomingSchedRes, attendedRes] = await Promise.all([
+      env.DB.prepare(
+        'SELECT * FROM daily_attendance WHERE user_id = ? AND attendance_date = ?'
+      )
+        .bind(uid, now.dateStr)
+        .first<DailyAttendanceRow>(),
+      env.DB.prepare('SELECT * FROM schedules WHERE event_date = ? ORDER BY start_time ASC')
+        .bind(now.dateStr)
+        .all<ScheduleRow>(),
+      env.DB.prepare(
+        'SELECT * FROM schedules WHERE event_date > ? ORDER BY event_date ASC, start_time ASC LIMIT 10'
+      )
+        .bind(now.dateStr)
+        .all<ScheduleRow>(),
+      env.DB.prepare('SELECT schedule_id FROM activity_attendance WHERE user_id = ?')
+        .bind(uid)
+        .all<{ schedule_id: number }>(),
+    ]);
+
+    const attendedScheduleIds = new Set(attendedRes.results.map((r) => r.schedule_id));
+    const nowMin = toMinutes(now.hmStr);
+
+    interface ReminderItem {
+      id: string;
+      type: 'daily_in' | 'daily_out' | ActivityCategory;
+      title: string;
+      schedule_time: string;
+      location: string;
+      urgency: 'active' | 'upcoming' | 'missed_warning';
+      minutes_delta: number;
+      completed: boolean;
+      schedule_id?: number;
+      message: string;
+    }
+
+    const reminders: ReminderItem[] = [];
+    const isWorkday = settings.workdays.includes(now.weekday);
+
+    if (isWorkday) {
+      const deadlineMin = toMinutes(settings.checkin_deadline);
+      const startMin = toMinutes(settings.checkin_start);
+      const checkoutMin = toMinutes(settings.checkout_start);
+
+      if (!todayDaily) {
+        const delta = deadlineMin - nowMin;
+        if (nowMin >= startMin - settings.reminder_minutes) {
+          reminders.push({
+            id: `daily-in-${now.dateStr}`,
+            type: 'daily_in',
+            title: 'Absen Masuk Harian (GPS)',
+            schedule_time: `${settings.checkin_start} – ${settings.checkin_deadline} WIB`,
+            location: settings.puskesmas_name,
+            urgency:
+              delta < 0
+                ? 'missed_warning'
+                : delta <= settings.reminder_minutes
+                  ? 'active'
+                  : 'upcoming',
+            minutes_delta: delta,
+            completed: false,
+            message:
+              delta < 0
+                ? `Batas absen masuk (${settings.checkin_deadline} WIB) telah lewat ${Math.abs(delta)} menit. Segera lakukan absensi GPS.`
+                : `Jadwal absen masuk sebelum ${settings.checkin_deadline} WIB (${delta} menit tersisa).`,
+          });
+        }
+      } else if (
+        !todayDaily.check_out_time &&
+        todayDaily.check_in_status !== 'Izin' &&
+        todayDaily.check_in_status !== 'Sakit'
+      ) {
+        const deltaOut = checkoutMin - nowMin;
+        if (nowMin >= checkoutMin - settings.reminder_minutes) {
+          reminders.push({
+            id: `daily-out-${now.dateStr}`,
+            type: 'daily_out',
+            title: 'Absen Pulang Harian (GPS)',
+            schedule_time: `Mulai ${settings.checkout_start} WIB`,
+            location: settings.puskesmas_name,
+            urgency: deltaOut <= 0 ? 'active' : 'upcoming',
+            minutes_delta: deltaOut,
+            completed: false,
+            message:
+              deltaOut <= 0
+                ? 'Waktu pulang kerja telah tiba. Jangan lupa melakukan Absen Pulang GPS.'
+                : `Persiapan Absen Pulang dalam ${deltaOut} menit (${settings.checkout_start} WIB).`,
+          });
+        }
+      }
+    }
+
+    for (const sc of todaySchedRes.results) {
+      if (attendedScheduleIds.has(sc.id)) continue;
+      const startMin = toMinutes(sc.start_time);
+      const endMin = toMinutes(sc.end_time);
+      const delta = startMin - nowMin;
+      if (nowMin >= startMin - sc.reminder_minutes && nowMin <= endMin + 30) {
+        reminders.push({
+          id: `sched-${sc.id}`,
+          type: sc.category,
+          title: sc.title,
+          schedule_time: `${sc.start_time} – ${sc.end_time} WIB`,
+          location: sc.location_name,
+          urgency:
+            nowMin >= startMin && nowMin <= endMin
+              ? 'active'
+              : delta < 0
+                ? 'missed_warning'
+                : 'upcoming',
+          minutes_delta: delta,
+          completed: false,
+          schedule_id: sc.id,
+          message:
+            delta > 0
+              ? `Pengingat otomatis: ${sc.title} dimulai dalam ${delta} menit di ${sc.location_name}.`
+              : `Agenda sedang berlangsung (${sc.start_time}–${sc.end_time} WIB). Silakan isi daftar hadir.`,
+        });
+      }
+    }
+
+    return json({
+      serverNow: now,
+      reminders,
+      upcomingSchedules: upcomingSchedRes.results,
+    });
+  }
+
+  // Daily GPS Attendance
+  if (method === 'GET' && path === '/api/attendance/today') {
+    const now = getJakartaNow();
+    const [record, recentRes] = await Promise.all([
+      env.DB.prepare(
+        'SELECT * FROM daily_attendance WHERE user_id = ? AND attendance_date = ?'
+      )
+        .bind(currentUser.id, now.dateStr)
+        .first<DailyAttendanceRow>(),
+      env.DB.prepare(
+        'SELECT * FROM daily_attendance WHERE user_id = ? ORDER BY attendance_date DESC LIMIT 14'
+      )
+        .bind(currentUser.id)
+        .all<DailyAttendanceRow>(),
+    ]);
+
+    return json({
+      todayDate: now.dateStr,
+      serverNow: now,
+      today: record || null,
+      recent: recentRes.results,
+    });
+  }
+
+  if (method === 'POST' && path === '/api/attendance/daily/check-in') {
+    const uid = currentUser.id;
+    const now = getJakartaNow();
+    const settings = await getSettings(env.DB);
+    const body = await readJson(request);
+    const { lat, lng, accuracy, status_mode, note } = body;
+    const cleanNote = typeof note === 'string' ? note.trim().slice(0, 300) : null;
+    const mode = typeof status_mode === 'string' ? status_mode : 'Hadir';
+
+    const existing = await env.DB.prepare(
+      'SELECT * FROM daily_attendance WHERE user_id = ? AND attendance_date = ?'
+    )
+      .bind(uid, now.dateStr)
+      .first<DailyAttendanceRow>();
+
+    if (existing) {
+      return json({ error: 'Anda sudah mencatat absen masuk hari ini.' }, 409);
+    }
+
+    if (mode === 'Izin' || mode === 'Sakit') {
+      if (!cleanNote || cleanNote.length < 5) {
+        return json(
+          {
+            error:
+              'Mohon cantumkan alasan/keterangan minimal 5 karakter untuk Izin atau Sakit.',
+          },
+          400
+        );
+      }
+      const info = await env.DB.prepare(
+        `INSERT INTO daily_attendance
+         (user_id, attendance_date, check_in_time, check_in_lat, check_in_lng, check_in_distance_m, check_in_accuracy_m, check_in_status, check_in_note, created_at)
+         VALUES (?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?)`
+      )
+        .bind(uid, now.dateStr, now.timeStr, mode, cleanNote, `${now.dateStr} ${now.timeStr}`)
+        .run();
+
+      const created = await env.DB.prepare('SELECT * FROM daily_attendance WHERE id = ?')
+        .bind(Number(info.meta.last_row_id))
+        .first<DailyAttendanceRow>();
+      return json({ record: created }, 201);
+    }
+
+    const numLat = Number(lat);
+    const numLng = Number(lng);
+    const numAcc = accuracy !== undefined && accuracy !== null ? Number(accuracy) : null;
+
+    if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) {
+      return json({ error: 'Koordinat GPS wajib aktif untuk absensi masuk harian.' }, 400);
+    }
+
+    const distanceM = haversineDistanceMeters(numLat, numLng, settings.lat, settings.lng);
+
+    let finalStatus: DailyStatus =
+      now.hmStr > settings.checkin_deadline ? 'Terlambat' : 'Tepat Waktu';
+
+    if (mode === 'Tugas Luar') {
+      if (!cleanNote || cleanNote.length < 5) {
+        return json(
+          {
+            error:
+              'Isi lokasi/uraian Tugas Luar (Posyandu/Pusling/Dinas) minimal 5 karakter.',
+          },
+          400
+        );
+      }
+      finalStatus = 'Tugas Luar';
+    } else if (distanceM > settings.radius_meters) {
+      return json(
+        {
+          error: `Lokasi Anda berjarak ${distanceM} m dari ${settings.puskesmas_name} (maksimal radius ${settings.radius_meters} m). Gunakan mode "Tugas Luar" jika sedang bertugas di lapangan.`,
+          distance_m: distanceM,
+          max_radius_m: settings.radius_meters,
+        },
+        400
+      );
+    }
+
+    const info = await env.DB.prepare(
+      `INSERT INTO daily_attendance
+       (user_id, attendance_date, check_in_time, check_in_lat, check_in_lng, check_in_distance_m, check_in_accuracy_m, check_in_status, check_in_note, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        uid,
+        now.dateStr,
+        now.timeStr,
+        numLat,
+        numLng,
+        distanceM,
+        numAcc,
+        finalStatus,
+        cleanNote,
+        `${now.dateStr} ${now.timeStr}`
+      )
+      .run();
+
+    const created = await env.DB.prepare('SELECT * FROM daily_attendance WHERE id = ?')
+      .bind(Number(info.meta.last_row_id))
+      .first<DailyAttendanceRow>();
+    return json({ record: created }, 201);
+  }
+
+  if (method === 'POST' && path === '/api/attendance/daily/check-out') {
+    const uid = currentUser.id;
+    const now = getJakartaNow();
+    const settings = await getSettings(env.DB);
+    const body = await readJson(request);
+    const { lat, lng, note } = body;
+    const cleanNote = typeof note === 'string' ? note.trim().slice(0, 300) : null;
+
+    const existing = await env.DB.prepare(
+      'SELECT * FROM daily_attendance WHERE user_id = ? AND attendance_date = ?'
+    )
+      .bind(uid, now.dateStr)
+      .first<DailyAttendanceRow>();
+
+    if (!existing) {
+      return json({ error: 'Anda belum melakukan Absen Masuk hari ini.' }, 400);
+    }
+    if (existing.check_in_status === 'Izin' || existing.check_in_status === 'Sakit') {
+      return json(
+        { error: 'Status hari ini adalah Izin/Sakit, tidak perlu Absen Pulang.' },
+        400
+      );
+    }
+    if (existing.check_out_time) {
+      return json({ error: 'Anda sudah melakukan Absen Pulang hari ini.' }, 409);
+    }
+
+    const numLat = Number(lat);
+    const numLng = Number(lng);
+    if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) {
+      return json({ error: 'Koordinat GPS wajib aktif untuk Absen Pulang.' }, 400);
+    }
+
+    const distanceM = haversineDistanceMeters(numLat, numLng, settings.lat, settings.lng);
+
+    if (
+      existing.check_in_status !== 'Tugas Luar' &&
+      distanceM > settings.radius_meters &&
+      !cleanNote
+    ) {
+      return json(
+        {
+          error: `Jarak GPS ${distanceM} m di luar radius ${settings.radius_meters} m. Jika pulang dari tugas lapangan, isi catatan keterangan.`,
+          distance_m: distanceM,
+        },
+        400
+      );
+    }
+
+    await env.DB.prepare(
+      `UPDATE daily_attendance
+       SET check_out_time = ?, check_out_lat = ?, check_out_lng = ?, check_out_distance_m = ?, check_out_note = ?
+       WHERE id = ?`
+    )
+      .bind(now.timeStr, numLat, numLng, distanceM, cleanNote, existing.id)
+      .run();
+
+    const updated = await env.DB.prepare('SELECT * FROM daily_attendance WHERE id = ?')
+      .bind(existing.id)
+      .first<DailyAttendanceRow>();
+    return json({ record: updated });
+  }
+
+  if (method === 'GET' && path === '/api/attendance/today-all') {
+    const adminErr = requireAdmin(currentUser);
+    if (adminErr) return adminErr;
+    const now = getJakartaNow();
+    const res = await env.DB.prepare(
+      `SELECT u.id as user_id, u.nip_nik, u.name, u.jabatan, u.unit_poli, u.status_pegawai,
+              d.check_in_time, d.check_out_time, d.check_in_status, d.check_in_distance_m, d.check_in_note
+       FROM users u
+       LEFT JOIN daily_attendance d ON d.user_id = u.id AND d.attendance_date = ?
+       WHERE u.is_active = 1
+       ORDER BY u.name ASC`
+    )
+      .bind(now.dateStr)
+      .all();
+
+    return json({ date: now.dateStr, rows: res.results });
+  }
+
+  // Schedules & Activities
+  if (method === 'GET' && path === '/api/schedules') {
+    const uid = currentUser.id;
+    const category = url.searchParams.get('category') || '';
+    const monthParam = url.searchParams.get('month') || '';
+
+    let sql = `
+      SELECT s.*,
+             aa.id as my_attendance_id,
+             aa.status as my_status,
+             aa.checked_in_at as my_checked_in_at,
+             aa.distance_m as my_distance_m,
+             (SELECT COUNT(*) FROM activity_attendance a2 WHERE a2.schedule_id = s.id) as attendee_count
+      FROM schedules s
+      LEFT JOIN activity_attendance aa ON aa.schedule_id = s.id AND aa.user_id = ?
+      WHERE 1=1
+    `;
+    const params: unknown[] = [uid];
+
+    if (category && VALID_CATEGORIES.has(category as ActivityCategory)) {
+      sql += ' AND s.category = ?';
+      params.push(category);
+    }
+    if (monthParam && /^\d{4}-\d{2}$/.test(monthParam)) {
+      sql += ' AND s.event_date LIKE ?';
+      params.push(`${monthParam}%`);
+    }
+    sql += ' ORDER BY s.event_date DESC, s.start_time DESC LIMIT 120';
+
+    const schedulesRes = await env.DB.prepare(sql).bind(...params).all();
+    return json({ schedules: schedulesRes.results });
+  }
+
+  if (method === 'POST' && path === '/api/schedules') {
+    const adminErr = requireAdmin(currentUser);
+    if (adminErr) return adminErr;
+    const body = await readJson(request);
+    const {
+      category,
+      title,
+      description,
+      event_date,
+      start_time,
+      end_time,
+      location_name,
+      require_gps,
+      radius_meters,
+      reminder_minutes,
+    } = body;
+
+    if (!VALID_CATEGORIES.has(category as ActivityCategory)) {
+      return json({ error: 'Kategori kegiatan tidak valid.' }, 400);
+    }
+    const cleanTitle = typeof title === 'string' ? title.trim() : '';
+    const cleanLocation = typeof location_name === 'string' ? location_name.trim() : '';
+    if (cleanTitle.length < 3 || cleanLocation.length < 2) {
+      return json({ error: 'Judul agenda dan lokasi wajib diisi.' }, 400);
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(event_date || ''))) {
+      return json({ error: 'Format tanggal harus YYYY-MM-DD.' }, 400);
+    }
+
+    const now = getJakartaNow();
+    const settings = await getSettings(env.DB);
+    const info = await env.DB.prepare(
+      `INSERT INTO schedules
+       (category, title, description, event_date, start_time, end_time, location_name, require_gps, custom_lat, custom_lng, radius_meters, reminder_minutes, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)`
+    )
+      .bind(
+        category,
+        cleanTitle.slice(0, 140),
+        typeof description === 'string' ? description.trim().slice(0, 400) : '',
+        event_date,
+        String(start_time || '07:30'),
+        String(end_time || '09:00'),
+        cleanLocation.slice(0, 140),
+        require_gps === false || require_gps === 0 ? 0 : 1,
+        Math.max(25, Math.min(10000, Number(radius_meters || settings.radius_meters))),
+        Math.max(5, Math.min(180, Number(reminder_minutes || settings.reminder_minutes))),
+        currentUser.id,
+        `${now.dateStr} ${now.timeStr}`
+      )
+      .run();
+
+    const created = await env.DB.prepare('SELECT * FROM schedules WHERE id = ?')
+      .bind(Number(info.meta.last_row_id))
+      .first();
+    return json({ schedule: created }, 201);
+  }
+
+  const schedIdMatch = path.match(/^\/api\/schedules\/(\d+)$/);
+  if (schedIdMatch && method === 'PUT') {
+    const adminErr = requireAdmin(currentUser);
+    if (adminErr) return adminErr;
+    const id = Number(schedIdMatch[1]);
+    const existing = await env.DB.prepare('SELECT * FROM schedules WHERE id = ?')
+      .bind(id)
+      .first<ScheduleRow>();
+    if (!existing) {
+      return json({ error: 'Agenda tidak ditemukan.' }, 404);
+    }
+
+    const body = await readJson(request);
+    const {
+      category,
+      title,
+      description,
+      event_date,
+      start_time,
+      end_time,
+      location_name,
+      require_gps,
+      radius_meters,
+      reminder_minutes,
+    } = body;
+
+    const nextCat = VALID_CATEGORIES.has(category as ActivityCategory)
+      ? (category as ActivityCategory)
+      : existing.category;
+    const cleanTitle =
+      typeof title === 'string' && title.trim().length >= 3
+        ? title.trim().slice(0, 140)
+        : existing.title;
+    const cleanLoc =
+      typeof location_name === 'string' && location_name.trim().length >= 2
+        ? location_name.trim().slice(0, 140)
+        : existing.location_name;
+    const nextDate = /^\d{4}-\d{2}-\d{2}$/.test(String(event_date || ''))
+      ? String(event_date)
+      : existing.event_date;
+
+    await env.DB.prepare(
+      `UPDATE schedules
+       SET category = ?, title = ?, description = ?, event_date = ?, start_time = ?, end_time = ?,
+           location_name = ?, require_gps = ?, radius_meters = ?, reminder_minutes = ?
+       WHERE id = ?`
+    )
+      .bind(
+        nextCat,
+        cleanTitle,
+        typeof description === 'string' ? description.trim().slice(0, 400) : existing.description,
+        nextDate,
+        String(start_time || existing.start_time),
+        String(end_time || existing.end_time),
+        cleanLoc,
+        require_gps === false || require_gps === 0 ? 0 : 1,
+        Math.max(25, Math.min(10000, Number(radius_meters || existing.radius_meters))),
+        Math.max(5, Math.min(180, Number(reminder_minutes || existing.reminder_minutes))),
+        id
+      )
+      .run();
+
+    const updated = await env.DB.prepare('SELECT * FROM schedules WHERE id = ?')
+      .bind(id)
+      .first();
+    return json({ schedule: updated });
+  }
+
+  if (schedIdMatch && method === 'DELETE') {
+    const adminErr = requireAdmin(currentUser);
+    if (adminErr) return adminErr;
+    const id = Number(schedIdMatch[1]);
+    await env.DB.prepare('DELETE FROM schedules WHERE id = ?').bind(id).run();
+    return json({ ok: true });
+  }
+
+  const schedAttendeesMatch = path.match(/^\/api\/schedules\/(\d+)\/attendees$/);
+  if (schedAttendeesMatch && method === 'GET') {
+    const adminErr = requireAdmin(currentUser);
+    if (adminErr) return adminErr;
+    const id = Number(schedAttendeesMatch[1]);
+    const rowsRes = await env.DB.prepare(
+      `SELECT a.*, u.nip_nik, u.name, u.jabatan, u.unit_poli
+       FROM activity_attendance a
+       JOIN users u ON u.id = a.user_id
+       WHERE a.schedule_id = ?
+       ORDER BY a.checked_in_at DESC`
+    )
+      .bind(id)
+      .all();
+    return json({ attendees: rowsRes.results });
+  }
+
+  if (method === 'POST' && path === '/api/attendance/activity') {
+    const uid = currentUser.id;
+    const body = await readJson(request);
+    const { schedule_id, status, lat, lng, accuracy, note } = body;
+    const schedId = Number(schedule_id);
+    if (!Number.isInteger(schedId)) {
+      return json({ error: 'Jadwal kegiatan tidak valid.' }, 400);
+    }
+
+    const schedule = await env.DB.prepare('SELECT * FROM schedules WHERE id = ?')
+      .bind(schedId)
+      .first<ScheduleRow>();
+    if (!schedule) {
+      return json({ error: 'Jadwal kegiatan tidak ditemukan.' }, 404);
+    }
+
+    const existing = await env.DB.prepare(
+      'SELECT * FROM activity_attendance WHERE schedule_id = ? AND user_id = ?'
+    )
+      .bind(schedId, uid)
+      .first();
+    if (existing) {
+      return json({ error: 'Anda sudah mengisi absensi untuk kegiatan ini.' }, 409);
+    }
+
+    const cleanStatus = status === 'Izin' || status === 'Tugas Luar' ? status : 'Hadir';
+    const cleanNote = typeof note === 'string' ? note.trim().slice(0, 300) : null;
+    const settings = await getSettings(env.DB);
+    const targetLat = schedule.custom_lat ?? settings.lat;
+    const targetLng = schedule.custom_lng ?? settings.lng;
+
+    let distanceM: number | null = null;
+    const numLat = lat !== null && lat !== undefined ? Number(lat) : NaN;
+    const numLng = lng !== null && lng !== undefined ? Number(lng) : NaN;
+    const numAcc = accuracy !== undefined && accuracy !== null ? Number(accuracy) : null;
+
+    if (Number.isFinite(numLat) && Number.isFinite(numLng)) {
+      distanceM = haversineDistanceMeters(numLat, numLng, targetLat, targetLng);
+    }
+
+    if (schedule.require_gps === 1 && cleanStatus === 'Hadir') {
+      if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) {
+        return json({ error: 'Kegiatan ini memerlukan verifikasi lokasi GPS aktif.' }, 400);
+      }
+      if (distanceM !== null && distanceM > schedule.radius_meters) {
+        return json(
+          {
+            error: `Lokasi Anda berjarak ${distanceM} m dari titik kegiatan (maks ${schedule.radius_meters} m). Pilih status "Tugas Luar" jika sedang bertugas di luar gedung.`,
+            distance_m: distanceM,
+          },
+          400
+        );
+      }
+    }
+
+    if (
+      (cleanStatus === 'Izin' || cleanStatus === 'Tugas Luar') &&
+      (!cleanNote || cleanNote.length < 4)
+    ) {
+      return json(
+        {
+          error: 'Mohon isi keterangan/catatan singkat untuk status Izin atau Tugas Luar.',
+        },
+        400
+      );
+    }
+
+    const now = getJakartaNow();
+    const checkedAt = `${now.dateStr} ${now.timeStr}`;
+    const info = await env.DB.prepare(
+      `INSERT INTO activity_attendance
+       (schedule_id, user_id, category, status, checked_in_at, lat, lng, distance_m, accuracy_m, note)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        schedId,
+        uid,
+        schedule.category,
+        cleanStatus,
+        checkedAt,
+        Number.isFinite(numLat) ? numLat : null,
+        Number.isFinite(numLng) ? numLng : null,
+        distanceM,
+        numAcc,
+        cleanNote
+      )
+      .run();
+
+    const created = await env.DB.prepare('SELECT * FROM activity_attendance WHERE id = ?')
+      .bind(Number(info.meta.last_row_id))
+      .first();
+    return json({ record: created }, 201);
+  }
+
+  // Automatic Monthly Recap & Excel Export
+  if (method === 'GET' && path === '/api/reports/monthly') {
+    const now = getJakartaNow();
+    const year = Number(url.searchParams.get('year')) || now.year;
+    const month = Number(url.searchParams.get('month')) || now.month;
+    const scope = url.searchParams.get('scope') || 'auto';
+
+    if (month < 1 || month > 12 || year < 2020 || year > 2100) {
+      return json({ error: 'Periode bulan atau tahun tidak valid.' }, 400);
+    }
+
+    const onlyUserId =
+      currentUser.role !== 'admin' || scope === 'me' ? currentUser.id : undefined;
+
+    const recap = await computeMonthlyRecap(env.DB, year, month, onlyUserId);
+    return json(recap);
+  }
+
+  if (method === 'GET' && path === '/api/reports/export') {
+    const now = getJakartaNow();
+    const year = Math.max(2020, Math.min(2100, Number(url.searchParams.get('year')) || now.year));
+    const month = Math.max(1, Math.min(12, Number(url.searchParams.get('month')) || now.month));
+    const scope = url.searchParams.get('scope') || 'auto';
+
+    const onlyUserId =
+      currentUser.role !== 'admin' || scope === 'me' ? currentUser.id : undefined;
+
+    const bytes = await generateMonthlyExcelBytes(env.DB, year, month, onlyUserId);
+    const filename = `Rekap_Absensi_Puskesmas_Kebonagung_${year}_${String(month).padStart(2, '0')}.xlsx`;
+
+    return new Response(bytes as BodyInit, {
+      status: 200,
+      headers: {
+        'Content-Type':
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'Content-Disposition': `attachment; filename="${filename}"`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
+  // Admin: Employee Management
+  if (method === 'GET' && path === '/api/users') {
+    const adminErr = requireAdmin(currentUser);
+    if (adminErr) return adminErr;
+    const res = await env.DB.prepare('SELECT * FROM users ORDER BY role ASC, name ASC').all<UserRow>();
+    return json({ users: res.results.map(toSafeUser) });
+  }
+
+  if (method === 'POST' && path === '/api/users') {
+    const adminErr = requireAdmin(currentUser);
+    if (adminErr) return adminErr;
+    const body = await readJson(request);
+    const { nip_nik, name, jabatan, unit_poli, status_pegawai, role, password } = body;
+
+    const cleanNip = typeof nip_nik === 'string' ? nip_nik.trim() : '';
+    const cleanName = typeof name === 'string' ? name.trim() : '';
+    const cleanJabatan = typeof jabatan === 'string' ? jabatan.trim() : '';
+    const cleanUnit = typeof unit_poli === 'string' ? unit_poli.trim() : '';
+    const cleanStatus = typeof status_pegawai === 'string' ? status_pegawai.trim() : 'PNS';
+    const cleanRole: UserRole = role === 'admin' ? 'admin' : 'pegawai';
+    const cleanPassword = typeof password === 'string' ? password : '';
+
+    if (cleanNip.length < 5 || cleanName.length < 3 || !cleanJabatan || !cleanUnit) {
+      return json({ error: 'NIP/NIK, Nama, Jabatan, dan Unit/Poli wajib diisi.' }, 400);
+    }
+    if (cleanPassword.length < 6) {
+      return json({ error: 'Password awal pegawai minimal 6 karakter.' }, 400);
+    }
+
+    const now = getJakartaNow();
+    const pwHash = await hashPassword(cleanPassword);
+
+    try {
+      const info = await env.DB.prepare(
+        `INSERT INTO users (nip_nik, name, jabatan, unit_poli, status_pegawai, role, password_hash, is_active, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`
+      )
+        .bind(
+          cleanNip,
+          cleanName,
+          cleanJabatan,
+          cleanUnit,
+          cleanStatus,
+          cleanRole,
+          pwHash,
+          `${now.dateStr} ${now.timeStr}`
+        )
+        .run();
+      const created = await env.DB.prepare('SELECT * FROM users WHERE id = ?')
+        .bind(Number(info.meta.last_row_id))
+        .first<UserRow>();
+      return json({ user: created ? toSafeUser(created) : null }, 201);
+    } catch {
+      return json({ error: 'NIP / NIK tersebut sudah terdaftar.' }, 409);
+    }
+  }
+
+  const userPatchMatch = path.match(/^\/api\/users\/(\d+)$/);
+  if (userPatchMatch && method === 'PATCH') {
+    const adminErr = requireAdmin(currentUser);
+    if (adminErr) return adminErr;
+    const id = Number(userPatchMatch[1]);
+    const target = await env.DB.prepare('SELECT * FROM users WHERE id = ?')
+      .bind(id)
+      .first<UserRow>();
+    if (!target) {
+      return json({ error: 'Pegawai tidak ditemukan.' }, 404);
+    }
+
+    const body = await readJson(request);
+    const { name, jabatan, unit_poli, status_pegawai, role, is_active, new_password } = body;
+
+    if (new_password !== undefined && new_password !== '') {
+      if (typeof new_password !== 'string' || new_password.length < 6) {
+        return json({ error: 'Password baru minimal 6 karakter.' }, 400);
+      }
+      const nextHash = await hashPassword(new_password);
+      await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+        .bind(nextHash, id)
+        .run();
+    }
+
+    const nextRole: UserRole =
+      role === 'admin' || role === 'pegawai' ? role : target.role;
+    const nextActive =
+      typeof is_active === 'boolean' ? (is_active ? 1 : 0) : target.is_active;
+
+    if (id === currentUser.id && (nextRole !== 'admin' || nextActive === 0)) {
+      return json(
+        {
+          error: 'Anda tidak dapat menurunkan peran atau menonaktifkan akun sendiri.',
+        },
+        400
+      );
+    }
+
+    await env.DB.prepare(
+      `UPDATE users
+       SET name = ?, jabatan = ?, unit_poli = ?, status_pegawai = ?, role = ?, is_active = ?
+       WHERE id = ?`
+    )
+      .bind(
+        typeof name === 'string' && name.trim() ? name.trim() : target.name,
+        typeof jabatan === 'string' && jabatan.trim() ? jabatan.trim() : target.jabatan,
+        typeof unit_poli === 'string' && unit_poli.trim()
+          ? unit_poli.trim()
+          : target.unit_poli,
+        typeof status_pegawai === 'string' && status_pegawai.trim()
+          ? status_pegawai.trim()
+          : target.status_pegawai,
+        nextRole,
+        nextActive,
+        id
+      )
+      .run();
+
+    const updated = await env.DB.prepare('SELECT * FROM users WHERE id = ?')
+      .bind(id)
+      .first<UserRow>();
+    return json({ user: updated ? toSafeUser(updated) : null });
+  }
+
+  return json({ error: 'Endpoint API tidak ditemukan.' }, 404);
+}
+
+export default {
+  async fetch(request: Request, env: WorkerEnv): Promise<Response> {
+    const url = new URL(request.url);
+
+    if (url.pathname.startsWith('/api/')) {
+      try {
+        return await handleApi(request, env, url);
+      } catch (err) {
+        console.error('Worker API error:', err);
+        return json({ error: 'Terjadi kesalahan pada layanan server Cloudflare.' }, 500);
+      }
+    }
+
+    // Serve compiled frontend assets from Wrangler [assets] (run_worker_first = true)
+    const assetResponse = await env.ASSETS.fetch(request);
+    if (
+      assetResponse.status === 404 &&
+      request.method === 'GET' &&
+      !url.pathname.includes('.')
+    ) {
+      const indexUrl = new URL('/index.html', url.origin);
+      return env.ASSETS.fetch(new Request(indexUrl.toString(), request));
+    }
+    return assetResponse;
+  },
+};

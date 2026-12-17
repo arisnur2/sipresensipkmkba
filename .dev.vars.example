@@ -1,0 +1,6 @@
+# Cloudflare Workers local development secrets (.dev.vars)
+# Salin file ini menjadi .dev.vars untuk pengujian lokal dengan `npx wrangler dev`.
+# Untuk produksi Cloudflare, atur melalui Cloudflare Dashboard -> Workers -> Settings -> Variables & Secrets.
+
+ADMIN_NIP=
+ADMIN_PASSCODE=

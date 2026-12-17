@@ -1,0 +1,17 @@
+name = "sipresensi-puskesmas-kebonagung"
+main = "worker/index.ts"
+compatibility_date = "2026-04-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "sipresensipkmkba"
+database_id = "52657c63-9cbf-41a9-a0b7-e2f11d5f87ee"
+migrations_dir = "migrations"

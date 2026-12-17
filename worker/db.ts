@@ -1,4 +1,4 @@
-import { generateRandomHex } from './crypto.ts';
+import { generateRandomHex, hashPassword } from './crypto.ts';
 import type {
   ActivityAttendanceRow,
   ActivityCategory,
@@ -40,6 +40,98 @@ const CATEGORY_LABELS: Record<ActivityCategory, string> = {
   wisata: 'Wisata Puskesmas',
   lainnya: 'Kegiatan Lainnya',
 };
+
+let schemaReadyPromise: Promise<void> | null = null;
+
+export async function ensureSchema(db: D1Database): Promise<void> {
+  if (!schemaReadyPromise) {
+    schemaReadyPromise = (async () => {
+      const statements: D1PreparedStatement[] = [
+        db.prepare(`CREATE TABLE IF NOT EXISTS settings (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        )`),
+        db.prepare(`CREATE TABLE IF NOT EXISTS users (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          nip_nik TEXT UNIQUE NOT NULL,
+          name TEXT NOT NULL,
+          jabatan TEXT NOT NULL,
+          unit_poli TEXT NOT NULL,
+          status_pegawai TEXT NOT NULL DEFAULT 'PNS',
+          role TEXT NOT NULL DEFAULT 'pegawai',
+          password_hash TEXT,
+          is_active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL
+        )`),
+        db.prepare(`CREATE TABLE IF NOT EXISTS daily_attendance (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          attendance_date TEXT NOT NULL,
+          check_in_time TEXT,
+          check_in_lat REAL,
+          check_in_lng REAL,
+          check_in_distance_m REAL,
+          check_in_accuracy_m REAL,
+          check_in_status TEXT NOT NULL,
+          check_in_note TEXT,
+          check_out_time TEXT,
+          check_out_lat REAL,
+          check_out_lng REAL,
+          check_out_distance_m REAL,
+          check_out_note TEXT,
+          created_at TEXT NOT NULL,
+          UNIQUE(user_id, attendance_date)
+        )`),
+        db.prepare(`CREATE TABLE IF NOT EXISTS schedules (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          category TEXT NOT NULL,
+          title TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          event_date TEXT NOT NULL,
+          start_time TEXT NOT NULL,
+          end_time TEXT NOT NULL,
+          location_name TEXT NOT NULL,
+          require_gps INTEGER NOT NULL DEFAULT 1,
+          custom_lat REAL,
+          custom_lng REAL,
+          radius_meters INTEGER NOT NULL DEFAULT 150,
+          reminder_minutes INTEGER NOT NULL DEFAULT 15,
+          created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          created_at TEXT NOT NULL
+        )`),
+        db.prepare(`CREATE TABLE IF NOT EXISTS activity_attendance (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          schedule_id INTEGER NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          category TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'Hadir',
+          checked_in_at TEXT NOT NULL,
+          lat REAL,
+          lng REAL,
+          distance_m REAL,
+          accuracy_m REAL,
+          note TEXT,
+          UNIQUE(schedule_id, user_id)
+        )`),
+        db.prepare(`CREATE INDEX IF NOT EXISTS idx_users_role_active ON users(role, is_active)`),
+        db.prepare(`CREATE INDEX IF NOT EXISTS idx_daily_date ON daily_attendance(attendance_date)`),
+        db.prepare(`CREATE INDEX IF NOT EXISTS idx_daily_user_date ON daily_attendance(user_id, attendance_date)`),
+        db.prepare(`CREATE INDEX IF NOT EXISTS idx_schedules_date ON schedules(event_date, start_time)`),
+        db.prepare(`CREATE INDEX IF NOT EXISTS idx_schedules_category ON schedules(category)`),
+        db.prepare(`CREATE INDEX IF NOT EXISTS idx_activity_schedule ON activity_attendance(schedule_id)`),
+        db.prepare(`CREATE INDEX IF NOT EXISTS idx_activity_user ON activity_attendance(user_id)`),
+        ...Object.entries(DEFAULT_SETTINGS).map(([k, v]) =>
+          db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').bind(k, v)
+        ),
+      ];
+      await db.batch(statements);
+    })().catch((err) => {
+      schemaReadyPromise = null;
+      throw err;
+    });
+  }
+  await schemaReadyPromise;
+}
 
 export function getJakartaNow(): {
   dateStr: string;
@@ -586,16 +678,40 @@ export async function seedDemoData(
     },
   ];
 
-  const userStmts = staffSamples.map((s) =>
-    db
-      .prepare(
-        `INSERT OR IGNORE INTO users
-         (nip_nik, name, jabatan, unit_poli, status_pegawai, role, password_hash, is_active, created_at)
-         VALUES (?, ?, ?, ?, ?, 'pegawai', NULL, 1, ?)`
-      )
-      .bind(s.nip_nik, s.name, s.jabatan, s.unit_poli, s.status_pegawai, createdAt)
+  const userStmts = await Promise.all(
+    staffSamples.map(async (s) =>
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO users
+           (nip_nik, name, jabatan, unit_poli, status_pegawai, role, password_hash, is_active, created_at)
+           VALUES (?, ?, ?, ?, ?, 'pegawai', ?, 1, ?)`
+        )
+        .bind(
+          s.nip_nik,
+          s.name,
+          s.jabatan,
+          s.unit_poli,
+          s.status_pegawai,
+          await hashPassword('pkmkba1234'),
+          createdAt
+        )
+    )
   );
   await runBatched(db, userStmts);
+
+  const nullPegawaiRes = await db
+    .prepare("SELECT id FROM users WHERE role = 'pegawai' AND password_hash IS NULL")
+    .all<{ id: number }>();
+  if (nullPegawaiRes.results.length > 0) {
+    const backfillStmts = await Promise.all(
+      nullPegawaiRes.results.map(async (row) =>
+        db
+          .prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+          .bind(await hashPassword('pkmkba1234'), row.id)
+      )
+    );
+    await runBatched(db, backfillStmts);
+  }
 
   const existingSchedRow = await db
     .prepare('SELECT COUNT(*) as c FROM schedules')

@@ -1,4 +1,3 @@
-import { scryptSync, timingSafeEqual } from 'node:crypto';
 import type { TokenPayload } from './types.ts';
 
 const encoder = new TextEncoder();
@@ -114,21 +113,6 @@ export async function verifyPassword(
     }
     const derived = await derivePbkdf2Bits(password, salt, iterations);
     return constantTimeBytesEqual(derived, expected);
-  }
-
-  // Legacy Node scrypt format (`saltHex:derived64Hex`) compatibility
-  if (storedHash.includes(':')) {
-    const [salt, keyHex] = storedHash.split(':');
-    if (!salt || !keyHex) return false;
-    try {
-      const keyBuf = hexToBytes(keyHex);
-      if (keyBuf.length === 0) return false;
-      const derived = scryptSync(password, salt, keyBuf.length);
-      if (keyBuf.length !== derived.length) return false;
-      return timingSafeEqual(keyBuf, derived);
-    } catch {
-      return false;
-    }
   }
 
   return false;

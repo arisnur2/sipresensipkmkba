@@ -821,8 +821,11 @@ export function seedDemoData(adminUserId: number): {
   const insertUser = db.prepare(`
     INSERT OR IGNORE INTO users
     (nip_nik, name, jabatan, unit_poli, status_pegawai, role, password_hash, is_active, created_at)
-    VALUES (?, ?, ?, ?, ?, 'pegawai', NULL, 1, ?)
+    VALUES (?, ?, ?, ?, ?, 'pegawai', ?, 1, ?)
   `);
+  const backfillNullPw = db.prepare(
+    "UPDATE users SET password_hash = ? WHERE id = ? AND role = 'pegawai' AND password_hash IS NULL"
+  );
 
   const tx = db.transaction(() => {
     for (const s of staffSamples) {
@@ -832,9 +835,16 @@ export function seedDemoData(adminUserId: number): {
         s.jabatan,
         s.unit_poli,
         s.status_pegawai,
+        hashPassword('pkmkba1234'),
         createdAt
       );
       if (info.changes > 0) seededUsers++;
+    }
+    const nullPegawai = db
+      .prepare("SELECT id FROM users WHERE role = 'pegawai' AND password_hash IS NULL")
+      .all() as Array<{ id: number }>;
+    for (const row of nullPegawai) {
+      backfillNullPw.run(hashPassword('pkmkba1234'), row.id);
     }
   });
   tx();

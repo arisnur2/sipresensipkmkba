@@ -56,6 +56,8 @@ export default function App() {
   const [nextPw, setNextPw] = useState('');
   const [pwMsg, setPwMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
+  const [bootError, setBootError] = useState<string | null>(null);
+
   useEffect(() => {
     apiFetch<{
       needsSetup: boolean;
@@ -68,6 +70,13 @@ export default function App() {
           name: res.puskesmasName,
           address: res.puskesmasAddress,
         });
+      })
+      .catch((err) => {
+        setBootError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal terhubung ke server presensi. Muat ulang halaman.'
+        );
       })
       .finally(() => setBootLoading(false));
   }, []);
@@ -146,10 +155,12 @@ export default function App() {
     return (
       <LoginView
         needsSetup={needsSetup}
+        bootError={bootError}
         puskesmasName={puskesmasInfo.name}
         puskesmasAddress={puskesmasInfo.address}
         onAuthenticated={(loggedUser) => {
           setNeedsSetup(false);
+          setBootError(null);
           setUser(loggedUser);
           setActiveTab(loggedUser.role === 'admin' ? 'admin' : 'daily');
         }}

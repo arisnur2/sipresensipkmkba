@@ -1418,7 +1418,8 @@ async function startServer() {
       const cleanUnit = typeof unit_poli === 'string' ? unit_poli.trim() : '';
       const cleanStatus = typeof status_pegawai === 'string' ? status_pegawai.trim() : 'PNS';
       const cleanRole: UserRole = role === 'admin' ? 'admin' : 'pegawai';
-      const cleanPassword = typeof password === 'string' ? password : '';
+      const rawPassword = typeof password === 'string' ? password : '';
+      const cleanPassword = rawPassword === '' ? 'pkmkba1234' : rawPassword;
 
       if (cleanNip.length < 5 || cleanName.length < 3 || !cleanJabatan || !cleanUnit) {
         res.status(400).json({ error: 'NIP/NIK, Nama, Jabatan, dan Unit/Poli wajib diisi.' });
@@ -1453,6 +1454,29 @@ async function startServer() {
       } catch {
         res.status(409).json({ error: 'NIP / NIK tersebut sudah terdaftar.' });
       }
+    }
+  );
+
+  app.post(
+    '/api/users/set-default-password',
+    requireAuth,
+    requireAdmin,
+    (_req: AuthenticatedRequest, res: Response) => {
+      const staff = db
+        .prepare("SELECT id FROM users WHERE role = 'pegawai'")
+        .all() as Array<{ id: number }>;
+      const stmt = db.prepare('UPDATE users SET password_hash = ? WHERE id = ?');
+      const tx = db.transaction(() => {
+        for (const row of staff) {
+          stmt.run(hashPassword('pkmkba1234'), row.id);
+        }
+      });
+      tx();
+      res.json({
+        ok: true,
+        updated: staff.length,
+        message: `Password default pkmkba1234 berhasil diterapkan ke ${staff.length} karyawan.`,
+      });
     }
   );
 

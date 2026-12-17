@@ -326,6 +326,20 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     }
   };
 
+  const handleSetDefaultPasswordsAll = async () => {
+    setUserMsg(null);
+    try {
+      const res = await apiFetch<{ ok: boolean; message: string }>(
+        '/api/users/set-default-password',
+        { method: 'POST' }
+      );
+      setUserMsg(res.message);
+      await loadUsers();
+    } catch (err) {
+      setUserMsg(err instanceof Error ? err.message : 'Gagal menerapkan password default.');
+    }
+  };
+
   const handleToggleRole = async (target: SafeUser) => {
     const nextRole = target.role === 'admin' ? 'pegawai' : 'admin';
     try {
@@ -902,15 +916,13 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Password Awal (min 6 karakter)
+                Password Awal (opsional)
               </label>
               <input
                 type="password"
-                required
-                minLength={6}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Password login pegawai"
+                placeholder="Kosongkan = default pkmkba1234"
                 className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm"
               />
             </div>
@@ -930,15 +942,22 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
           </form>
 
           <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+            <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
                   Daftar Pegawai &amp; Hak Akses ({users.length})
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Klik "Atur Password" untuk mengaktifkan NIP/NIK pegawai agar bisa langsung absen dari beranda depan.
+                  Password default karyawan: <span className="font-mono font-semibold text-slate-700">pkmkba1234</span>. Klik &quot;Atur Password&quot; untuk mengubah per pegawai.
                 </p>
               </div>
+              <button
+                type="button"
+                onClick={handleSetDefaultPasswordsAll}
+                className="h-9 px-3.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Reset Semua Karyawan: pkmkba1234
+              </button>
             </div>
 
             {resetTarget && (

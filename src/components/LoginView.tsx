@@ -26,6 +26,7 @@ import { CATEGORY_META, type ActivityCategory, type SafeUser } from '../types';
 
 interface LoginViewProps {
   needsSetup: boolean;
+  bootError?: string | null;
   puskesmasName: string;
   puskesmasAddress: string;
   onAuthenticated: (user: SafeUser) => void;
@@ -105,6 +106,7 @@ const SHOWCASE_SLIDES = [
 
 export const LoginView: React.FC<LoginViewProps> = ({
   needsSetup,
+  bootError = null,
   puskesmasName,
   puskesmasAddress,
   onAuthenticated,
@@ -472,6 +474,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
             transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
             className="max-w-lg w-full mx-auto space-y-5"
           >
+            {bootError && (
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                <p className="font-semibold">Koneksi server/database belum siap:</p>
+                <p className="mt-0.5">{bootError}</p>
+              </div>
+            )}
             {needsSetup ? (
               <>
                 <div className="space-y-2">

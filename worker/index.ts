@@ -7,6 +7,7 @@ import {
 } from './crypto.ts';
 import {
   computeMonthlyRecap,
+  ensureSchema,
   getJakartaNow,
   getOrCreateSessionSecret,
   getSettings,
@@ -115,6 +116,18 @@ function toMinutes(hm: string): number {
 async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Response> {
   const path = url.pathname;
   const method = request.method.toUpperCase();
+
+  if (!env.DB) {
+    return json(
+      {
+        error:
+          'Database Cloudflare D1 (binding DB) belum terpasang pada Worker. Periksa wrangler.toml atau pengaturan Binding D1 di Cloudflare.',
+      },
+      503
+    );
+  }
+
+  await ensureSchema(env.DB);
 
   // Health endpoint
   if (method === 'GET' && path === '/api/health') {
@@ -1429,7 +1442,8 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
     const cleanUnit = typeof unit_poli === 'string' ? unit_poli.trim() : '';
     const cleanStatus = typeof status_pegawai === 'string' ? status_pegawai.trim() : 'PNS';
     const cleanRole: UserRole = role === 'admin' ? 'admin' : 'pegawai';
-    const cleanPassword = typeof password === 'string' ? password : '';
+    const rawPassword = typeof password === 'string' ? password : '';
+    const cleanPassword = rawPassword === '' ? 'pkmkba1234' : rawPassword;
 
     if (cleanNip.length < 5 || cleanName.length < 3 || !cleanJabatan || !cleanUnit) {
       return json({ error: 'NIP/NIK, Nama, Jabatan, dan Unit/Poli wajib diisi.' }, 400);
@@ -1464,6 +1478,31 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
     } catch {
       return json({ error: 'NIP / NIK tersebut sudah terdaftar.' }, 409);
     }
+  }
+
+  if (method === 'POST' && path === '/api/users/set-default-password') {
+    const adminErr = requireAdmin(currentUser);
+    if (adminErr) return adminErr;
+    const staffRes = await env.DB.prepare("SELECT id FROM users WHERE role = 'pegawai'").all<{
+      id: number;
+    }>();
+    const staff = staffRes.results;
+    const stmts = await Promise.all(
+      staff.map(async (row) =>
+        env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(
+          await hashPassword('pkmkba1234'),
+          row.id
+        )
+      )
+    );
+    for (let i = 0; i < stmts.length; i += 50) {
+      await env.DB.batch(stmts.slice(i, i + 50));
+    }
+    return json({
+      ok: true,
+      updated: staff.length,
+      message: `Password default pkmkba1234 berhasil diterapkan ke ${staff.length} karyawan.`,
+    });
   }
 
   const userPatchMatch = path.match(/^\/api\/users\/(\d+)$/);

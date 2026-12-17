@@ -343,12 +343,27 @@ export async function generateMonthlyExcelBytes(
           .all<Record<string, unknown>>(),
   ]);
 
+  const EMP_CATEGORY_NAMES: Record<string, string> = {
+    induk: 'Puskesmas Induk',
+    pustu_polindes: 'Pustu / Polindes',
+    rawat_inap: 'Rawat Inap (3 Shift)',
+  };
+
+  const SHIFT_NAMES: Record<string, string> = {
+    reguler: 'Reguler',
+    pagi: 'Shift Pagi',
+    sore: 'Shift Sore',
+    malam: 'Shift Malam',
+  };
+
   const headers1 = [
     'No',
     'NIP / NIK',
     'Nama Pegawai',
     'Jabatan',
     'Unit / Poli',
+    'Jenis Karyawan',
+    'Lokasi Tugas / Gedung',
     'Status',
     'Hadir Harian',
     'Tepat Waktu',
@@ -368,9 +383,9 @@ export async function generateMonthlyExcelBytes(
 
   const sheet1: SheetSpec = {
     name: 'Rekap Bulanan',
-    colWidths: [5, 22, 28, 24, 18, 10, 12, 12, 10, 11, 11, 14, 8, 8, 8, 12, 11, 8, 10, 14],
+    colWidths: [5, 22, 28, 24, 18, 20, 26, 10, 12, 12, 10, 11, 11, 14, 8, 8, 8, 12, 11, 8, 10, 14],
     frozenRows: 6,
-    merges: ['A1:T1', 'A2:T2', 'A3:T3', 'A4:T4'],
+    merges: ['A1:V1', 'A2:V2', 'A3:V3', 'A4:V4'],
     rows: [
       { cells: [{ value: 'PEMERINTAH KABUPATEN PACITAN - DINAS KESEHATAN', style: 1 }] },
       { cells: [{ value: settings.puskesmas_name.toUpperCase(), style: 2 }] },
@@ -399,6 +414,8 @@ export async function generateMonthlyExcelBytes(
           { value: emp.name, style: 6 },
           { value: emp.jabatan, style: 6 },
           { value: emp.unit_poli, style: 6 },
+          { value: EMP_CATEGORY_NAMES[emp.jenis_karyawan] || emp.jenis_karyawan, style: 6 },
+          { value: emp.lokasi_tugas, style: 6 },
           { value: emp.status_pegawai, style: 6 },
           { value: emp.hadir_harian, style: 7 },
           { value: emp.tepat_waktu, style: 7 },
@@ -424,6 +441,7 @@ export async function generateMonthlyExcelBytes(
     'NIP / NIK',
     'Nama Pegawai',
     'Unit / Poli',
+    'Shift',
     'Jam Masuk',
     'Jam Pulang',
     'Status',
@@ -435,9 +453,9 @@ export async function generateMonthlyExcelBytes(
 
   const sheet2: SheetSpec = {
     name: 'Log Harian GPS',
-    colWidths: [14, 22, 26, 18, 12, 12, 14, 14, 22, 22, 30],
+    colWidths: [14, 22, 26, 18, 13, 12, 12, 14, 14, 22, 22, 30],
     frozenRows: 2,
-    merges: ['A1:K1'],
+    merges: ['A1:L1'],
     rows: [
       {
         cells: [
@@ -448,27 +466,31 @@ export async function generateMonthlyExcelBytes(
         ],
       },
       { cells: headers2.map((h) => ({ value: h, style: 5 })) },
-      ...dailyRowsRes.results.map((r) => ({
-        cells: [
-          { value: String(r.attendance_date || '-'), style: 7 },
-          { value: String(r.nip_nik || '-'), style: 6 },
-          { value: String(r.name || '-'), style: 6 },
-          { value: String(r.unit_poli || '-'), style: 6 },
-          { value: String(r.check_in_time || '-'), style: 7 },
-          { value: String(r.check_out_time || '-'), style: 7 },
-          { value: String(r.check_in_status || '-'), style: 7 },
-          {
-            value:
-              r.check_in_distance_m !== null && r.check_in_distance_m !== undefined
-                ? Number(r.check_in_distance_m)
-                : '-',
-            style: 7,
-          },
-          { value: r.check_in_lat ? `${r.check_in_lat}, ${r.check_in_lng}` : '-', style: 6 },
-          { value: r.check_out_lat ? `${r.check_out_lat}, ${r.check_out_lng}` : '-', style: 6 },
-          { value: String(r.check_in_note || '-'), style: 6 },
-        ],
-      })),
+      ...dailyRowsRes.results.map((r) => {
+        const sh = String(r.shift_type || 'reguler');
+        return {
+          cells: [
+            { value: String(r.attendance_date || '-'), style: 7 },
+            { value: String(r.nip_nik || '-'), style: 6 },
+            { value: String(r.name || '-'), style: 6 },
+            { value: String(r.unit_poli || '-'), style: 6 },
+            { value: SHIFT_NAMES[sh] || sh, style: 7 },
+            { value: String(r.check_in_time || '-'), style: 7 },
+            { value: String(r.check_out_time || '-'), style: 7 },
+            { value: String(r.check_in_status || '-'), style: 7 },
+            {
+              value:
+                r.check_in_distance_m !== null && r.check_in_distance_m !== undefined
+                  ? Number(r.check_in_distance_m)
+                  : '-',
+              style: 7,
+            },
+            { value: r.check_in_lat ? `${r.check_in_lat}, ${r.check_in_lng}` : '-', style: 6 },
+            { value: r.check_out_lat ? `${r.check_out_lat}, ${r.check_out_lng}` : '-', style: 6 },
+            { value: String(r.check_in_note || '-'), style: 6 },
+          ],
+        };
+      }),
     ],
   };
 
@@ -582,3 +604,202 @@ export async function generateMonthlyExcelBytes(
 
   return buildZipArchive(zipEntries);
 }
+
+export async function generateEmployeeTemplateBytes(
+  db: D1Database,
+  withExistingData = false
+): Promise<Uint8Array> {
+  const settings = await getSettings(db);
+  const headers = [
+    'nip_nik',
+    'name',
+    'jabatan',
+    'unit_poli',
+    'status_pegawai',
+    'role',
+    'jenis_karyawan',
+    'lokasi_tugas',
+    'lokasi_lat',
+    'lokasi_lng',
+    'lokasi_radius_m',
+    'password',
+  ];
+
+  const sampleRows: Array<Array<CellValue>> = [
+    [
+      '198805122015032001',
+      'Contoh Pegawai Induk, S.Kep.Ns',
+      'Perawat Pertama',
+      'Poli Umum',
+      'PNS',
+      'pegawai',
+      'induk',
+      settings.puskesmas_name,
+      '',
+      '',
+      '',
+      '',
+    ],
+    [
+      '199307212019032004',
+      'Contoh Bidan Pustu Desa, A.Md.Keb',
+      'Bidan Desa',
+      'Pustu Desa Ploso',
+      'PPPK',
+      'pegawai',
+      'pustu_polindes',
+      'Pustu Desa Ploso',
+      -8.2215,
+      111.161,
+      150,
+      '',
+    ],
+    [
+      '3501054408980002',
+      'Contoh Perawat Rawat Inap, S.Kep',
+      'Perawat Jaga Shift',
+      'Rawat Inap / UGD',
+      'BLUD',
+      'pegawai',
+      'rawat_inap',
+      settings.puskesmas_name,
+      '',
+      '',
+      '',
+      '',
+    ],
+  ];
+
+  let dataRows = sampleRows;
+  if (withExistingData) {
+    const usersRes = await db
+      .prepare('SELECT * FROM users ORDER BY role ASC, name ASC')
+      .all<Record<string, unknown>>();
+    if (usersRes.results.length > 0) {
+      dataRows = usersRes.results.map((u) => [
+        String(u.nip_nik || ''),
+        String(u.name || ''),
+        String(u.jabatan || ''),
+        String(u.unit_poli || ''),
+        String(u.status_pegawai || 'PNS'),
+        String(u.role || 'pegawai'),
+        String(u.jenis_karyawan || 'induk'),
+        String(u.lokasi_tugas || settings.puskesmas_name),
+        u.lokasi_lat !== null && u.lokasi_lat !== undefined ? Number(u.lokasi_lat) : '',
+        u.lokasi_lng !== null && u.lokasi_lng !== undefined ? Number(u.lokasi_lng) : '',
+        u.lokasi_radius_m !== null && u.lokasi_radius_m !== undefined
+          ? Number(u.lokasi_radius_m)
+          : '',
+        '',
+      ]);
+    }
+  }
+
+  const sheet1: SheetSpec = {
+    name: 'Data Pegawai',
+    colWidths: [22, 32, 24, 22, 16, 12, 18, 28, 14, 14, 16, 18],
+    frozenRows: 1,
+    merges: [],
+    rows: [
+      { cells: headers.map((h) => ({ value: h, style: 4 })) },
+      ...dataRows.map((row) => ({
+        cells: row.map((v, idx) => ({
+          value: v,
+          style: idx >= 8 && idx <= 10 ? 7 : 6,
+        })),
+      })),
+    ],
+  };
+
+  const guideRows: Array<[string, string, string]> = [
+    ['nip_nik', 'Wajib', 'NIP 18 digit atau NIK 16 digit (min 5 karakter). Simpan sebagai teks agar angka tidak berubah.'],
+    ['name', 'Wajib', 'Nama lengkap dan gelar pegawai (minimal 3 karakter).'],
+    ['jabatan', 'Wajib', 'Jabatan pegawai, contoh: Dokter Umum, Bidan Desa, Perawat Pelaksana.'],
+    ['unit_poli', 'Wajib', 'Unit kerja / Poli / Pustu / Polindes pegawai.'],
+    ['status_pegawai', 'Opsional', 'Isi salah satu: PNS, PPPK, BLUD, atau Honorer (default: PNS).'],
+    ['role', 'Opsional', 'Isi pegawai atau admin (default: pegawai).'],
+    ['jenis_karyawan', 'Wajib', 'Isi: induk (Puskesmas Induk), pustu_polindes (Gedung Desa), atau rawat_inap (3 Shift).'],
+    ['lokasi_tugas', 'Opsional/Desa', 'Nama gedung Pustu/Polindes desa jika jenis_karyawan = pustu_polindes.'],
+    ['lokasi_lat', 'Wajib jika Pustu', 'Koordinat Latitude gedung Pustu/Polindes (contoh: -8.2215). Kosongkan untuk induk/rawat_inap.'],
+    ['lokasi_lng', 'Wajib jika Pustu', 'Koordinat Longitude gedung Pustu/Polindes (contoh: 111.1610). Kosongkan untuk induk/rawat_inap.'],
+    ['lokasi_radius_m', 'Opsional', 'Batas radius GPS Pustu/Polindes dalam meter (25–10000, default 150).'],
+    ['password', 'Opsional', 'Kosongkan untuk memakai password default pkmkba1234 (pegawai baru) atau mempertahankan password lama.'],
+  ];
+
+  const sheet2: SheetSpec = {
+    name: 'Petunjuk Pengisian',
+    colWidths: [20, 18, 80],
+    frozenRows: 1,
+    merges: [],
+    rows: [
+      {
+        cells: ['Nama Kolom', 'Wajib?', 'Aturan & Nilai yang Diperbolehkan'].map((h) => ({
+          value: h,
+          style: 5,
+        })),
+      },
+      ...guideRows.map((gr) => ({
+        cells: gr.map((v) => ({ value: v, style: 6 })),
+      })),
+    ],
+  };
+
+  const sheets = [sheet1, sheet2];
+
+  const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  ${sheets
+    .map(
+      (_, i) =>
+        `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
+    )
+    .join('\n  ')}
+</Types>`;
+
+  const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`;
+
+  const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    ${sheets
+      .map(
+        (s, i) =>
+          `<sheet name="${escapeXml(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`
+      )
+      .join('\n    ')}
+  </sheets>
+</workbook>`;
+
+  const workbookRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  ${sheets
+    .map(
+      (_, i) =>
+        `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`
+    )
+    .join('\n  ')}
+  <Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+
+  const zipEntries = [
+    { path: '[Content_Types].xml', content: contentTypesXml },
+    { path: '_rels/.rels', content: rootRelsXml },
+    { path: 'xl/workbook.xml', content: workbookXml },
+    { path: 'xl/_rels/workbook.xml.rels', content: workbookRelsXml },
+    { path: 'xl/styles.xml', content: buildStylesXml() },
+    ...sheets.map((s, i) => ({
+      path: `xl/worksheets/sheet${i + 1}.xml`,
+      content: buildWorksheetXml(s),
+    })),
+  ];
+
+  return buildZipArchive(zipEntries);
+}
+

@@ -1,0 +1,473 @@
+import type { EmployeeCategory, UserRole } from '../types';
+
+export interface ParsedEmployeeRow {
+  rowNumber: number;
+  nip_nik: string;
+  name: string;
+  jabatan: string;
+  unit_poli: string;
+  status_pegawai: string;
+  role: UserRole;
+  jenis_karyawan: EmployeeCategory;
+  lokasi_tugas: string;
+  lokasi_lat: number | null;
+  lokasi_lng: number | null;
+  lokasi_radius_m: number | null;
+  password: string;
+  errors: string[];
+}
+
+export interface ParsedEmployeeFile {
+  rows: ParsedEmployeeRow[];
+  validCount: number;
+  errorCount: number;
+}
+
+const HEADER_ALIASES: Record<string, keyof Omit<ParsedEmployeeRow, 'rowNumber' | 'errors'>> = {
+  nip_nik: 'nip_nik',
+  nipnik: 'nip_nik',
+  nip: 'nip_nik',
+  nik: 'nip_nik',
+  'nip/nik': 'nip_nik',
+  name: 'name',
+  nama: 'name',
+  nama_pegawai: 'name',
+  nama_lengkap: 'name',
+  jabatan: 'jabatan',
+  unit_poli: 'unit_poli',
+  unit: 'unit_poli',
+  poli: 'unit_poli',
+  'unit/poli': 'unit_poli',
+  status_pegawai: 'status_pegawai',
+  status: 'status_pegawai',
+  status_kepegawaian: 'status_pegawai',
+  role: 'role',
+  level_akses: 'role',
+  hak_akses: 'role',
+  jenis_karyawan: 'jenis_karyawan',
+  jenis: 'jenis_karyawan',
+  kategori: 'jenis_karyawan',
+  kategori_karyawan: 'jenis_karyawan',
+  lokasi_tugas: 'lokasi_tugas',
+  lokasi: 'lokasi_tugas',
+  gedung_tugas: 'lokasi_tugas',
+  nama_pustu_polindes: 'lokasi_tugas',
+  lokasi_lat: 'lokasi_lat',
+  lat: 'lokasi_lat',
+  latitude: 'lokasi_lat',
+  lokasi_lng: 'lokasi_lng',
+  lng: 'lokasi_lng',
+  lon: 'lokasi_lng',
+  long: 'lokasi_lng',
+  longitude: 'lokasi_lng',
+  lokasi_radius_m: 'lokasi_radius_m',
+  radius: 'lokasi_radius_m',
+  radius_m: 'lokasi_radius_m',
+  radius_gps: 'lokasi_radius_m',
+  password: 'password',
+  kata_sandi: 'password',
+};
+
+function normalizeHeaderKey(raw: string): string {
+  return raw
+    .replace(/^\uFEFF/, '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s*\([^)]*\)\s*/g, '')
+    .replace(/[\s\-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '');
+}
+
+function normalizeCategory(raw: string): EmployeeCategory {
+  const s = raw.trim().toLowerCase();
+  if (s.includes('pustu') || s.includes('polindes') || s.includes('desa')) {
+    return 'pustu_polindes';
+  }
+  if (s.includes('rawat') || s.includes('inap') || s.includes('shift') || s.includes('ugd') || s.includes('igd')) {
+    return 'rawat_inap';
+  }
+  return 'induk';
+}
+
+function normalizeRole(raw: string): UserRole {
+  return raw.trim().toLowerCase() === 'admin' ? 'admin' : 'pegawai';
+}
+
+function parseFlexibleNumber(raw: string): number | null {
+  const clean = raw.trim().replace(',', '.');
+  if (!clean) return null;
+  const n = Number(clean);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+function normalizeCellString(val: unknown): string {
+  if (val === null || val === undefined) return '';
+  return String(val).trim();
+}
+
+function buildValidatedRows(matrix: string[][]): ParsedEmployeeFile {
+  const nonEmptyRows = matrix.filter((r) => r.some((cell) => normalizeCellString(cell) !== ''));
+  if (nonEmptyRows.length === 0) {
+    return { rows: [], validCount: 0, errorCount: 0 };
+  }
+
+  // Locate header row (first row containing nip_nik / nip / nik or nama)
+  let headerIdx = 0;
+  for (let i = 0; i < Math.min(nonEmptyRows.length, 8); i++) {
+    const mapped = nonEmptyRows[i].map((c) => HEADER_ALIASES[normalizeHeaderKey(c)]);
+    if (mapped.includes('nip_nik') || mapped.includes('name')) {
+      headerIdx = i;
+      break;
+    }
+  }
+
+  const headerCells = nonEmptyRows[headerIdx];
+  const colMap = new Map<number, keyof Omit<ParsedEmployeeRow, 'rowNumber' | 'errors'>>();
+  headerCells.forEach((h, idx) => {
+    const key = HEADER_ALIASES[normalizeHeaderKey(h)];
+    if (key) colMap.set(idx, key);
+  });
+
+  if (!Array.from(colMap.values()).includes('nip_nik') || !Array.from(colMap.values()).includes('name')) {
+    throw new Error(
+      'Header dokumen tidak dikenali. Pastikan menggunakan format template resmi dengan kolom nip_nik dan name.'
+    );
+  }
+
+  const parsedRows: ParsedEmployeeRow[] = [];
+
+  for (let i = headerIdx + 1; i < nonEmptyRows.length; i++) {
+    const rawRow = nonEmptyRows[i];
+    const rowObj: Record<string, string> = {};
+    colMap.forEach((field, colIdx) => {
+      rowObj[field] = normalizeCellString(rawRow[colIdx]);
+    });
+
+    const nip = rowObj.nip_nik || '';
+    const name = rowObj.name || '';
+    const jabatan = rowObj.jabatan || '';
+    const unitPoli = rowObj.unit_poli || '';
+    const statusPeg = rowObj.status_pegawai || 'PNS';
+    const role = normalizeRole(rowObj.role || 'pegawai');
+    const jenis = normalizeCategory(rowObj.jenis_karyawan || 'induk');
+    const password = rowObj.password || '';
+
+    const errors: string[] = [];
+    if (nip.length < 5 || nip.length > 32) {
+      errors.push('NIP/NIK harus 5–32 karakter');
+    }
+    if (/e\+/i.test(nip)) {
+      errors.push('NIP/NIK terbaca notasi ilmiah (ubah format sel ke Text)');
+    }
+    if (name.length < 3) {
+      errors.push('Nama minimal 3 karakter');
+    }
+    if (!jabatan) {
+      errors.push('Jabatan wajib diisi');
+    }
+    if (!unitPoli) {
+      errors.push('Unit/Poli wajib diisi');
+    }
+    if (password !== '' && password.length < 6) {
+      errors.push('Password minimal 6 karakter');
+    }
+
+    let lokasiTugas = rowObj.lokasi_tugas || '';
+    let lokasiLat: number | null = null;
+    let lokasiLng: number | null = null;
+    let lokasiRadius: number | null = null;
+
+    if (jenis === 'pustu_polindes') {
+      if (!lokasiTugas) lokasiTugas = unitPoli || 'Pustu / Polindes Desa';
+      const parsedLat = parseFlexibleNumber(rowObj.lokasi_lat || '');
+      const parsedLng = parseFlexibleNumber(rowObj.lokasi_lng || '');
+      if (
+        parsedLat === null ||
+        parsedLng === null ||
+        Number.isNaN(parsedLat) ||
+        Number.isNaN(parsedLng) ||
+        parsedLat < -90 ||
+        parsedLat > 90 ||
+        parsedLng < -180 ||
+        parsedLng > 180
+      ) {
+        errors.push('Pustu/Polindes wajib memiliki Latitude & Longitude valid');
+      } else {
+        lokasiLat = parsedLat;
+        lokasiLng = parsedLng;
+      }
+      const parsedRad = parseFlexibleNumber(rowObj.lokasi_radius_m || '');
+      lokasiRadius =
+        parsedRad !== null && !Number.isNaN(parsedRad)
+          ? Math.max(25, Math.min(10000, Math.round(parsedRad)))
+          : 150;
+    } else {
+      lokasiTugas = 'UPT Puskesmas Kebonagung';
+    }
+
+    parsedRows.push({
+      rowNumber: i + 1,
+      nip_nik: nip,
+      name,
+      jabatan,
+      unit_poli: unitPoli,
+      status_pegawai: statusPeg,
+      role,
+      jenis_karyawan: jenis,
+      lokasi_tugas: lokasiTugas,
+      lokasi_lat: lokasiLat,
+      lokasi_lng: lokasiLng,
+      lokasi_radius_m: lokasiRadius,
+      password,
+      errors,
+    });
+  }
+
+  const validCount = parsedRows.filter((r) => r.errors.length === 0).length;
+  return {
+    rows: parsedRows,
+    validCount,
+    errorCount: parsedRows.length - validCount,
+  };
+}
+
+function parseCsvMatrix(text: string): string[][] {
+  const cleanText = text.replace(/^\uFEFF/, '');
+  const firstLine = cleanText.split(/\r?\n/, 1)[0] || '';
+  const semiCount = (firstLine.match(/;/g) || []).length;
+  const commaCount = (firstLine.match(/,/g) || []).length;
+  const delimiter = semiCount > commaCount ? ';' : ',';
+
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < cleanText.length; i++) {
+    const ch = cleanText[i];
+    const next = cleanText[i + 1];
+
+    if (inQuotes) {
+      if (ch === '"' && next === '"') {
+        cell += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cell += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === delimiter) {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\r' && next === '\n') {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+      i++;
+    } else if (ch === '\n' || ch === '\r') {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    rows.push(row);
+  }
+
+  return rows;
+}
+
+async function inflateRawBytes(compressed: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream !== 'function') {
+    throw new Error('Browser tidak mendukung pembacaan kompresi ZIP (.xlsx). Gunakan format CSV.');
+  }
+  const ds = new DecompressionStream('deflate-raw');
+  const writer = ds.writable.getWriter();
+  await writer.write(compressed as BufferSource);
+  await writer.close();
+  const buf = await new Response(ds.readable).arrayBuffer();
+  return new Uint8Array(buf);
+}
+
+async function unzipXlsxEntries(buffer: ArrayBuffer): Promise<Map<string, string>> {
+  const bytes = new Uint8Array(buffer);
+  const view = new DataView(buffer);
+  const decoder = new TextDecoder('utf-8');
+
+  // Locate End of Central Directory (0x06054b50) scanning backwards
+  let eocdOffset = -1;
+  const minOffset = Math.max(0, bytes.length - 65558);
+  for (let i = bytes.length - 22; i >= minOffset; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) {
+    throw new Error('File bukan arsip Excel (.xlsx) yang valid.');
+  }
+
+  const totalEntries = view.getUint16(eocdOffset + 10, true);
+  let cdOffset = view.getUint32(eocdOffset + 16, true);
+  const files = new Map<string, string>();
+
+  for (let i = 0; i < totalEntries; i++) {
+    if (cdOffset + 46 > bytes.length || view.getUint32(cdOffset, true) !== 0x02014b50) {
+      break;
+    }
+    const method = view.getUint16(cdOffset + 10, true);
+    const compSize = view.getUint32(cdOffset + 20, true);
+    const nameLen = view.getUint16(cdOffset + 28, true);
+    const extraLen = view.getUint16(cdOffset + 30, true);
+    const commentLen = view.getUint16(cdOffset + 32, true);
+    const localHeaderOffset = view.getUint32(cdOffset + 42, true);
+
+    const fileName = decoder.decode(bytes.subarray(cdOffset + 46, cdOffset + 46 + nameLen));
+    cdOffset += 46 + nameLen + extraLen + commentLen;
+
+    if (!fileName.endsWith('.xml') && !fileName.endsWith('.rels')) {
+      continue;
+    }
+
+    if (localHeaderOffset + 30 > bytes.length || view.getUint32(localHeaderOffset, true) !== 0x04034b50) {
+      continue;
+    }
+    const lNameLen = view.getUint16(localHeaderOffset + 26, true);
+    const lExtraLen = view.getUint16(localHeaderOffset + 28, true);
+    const dataStart = localHeaderOffset + 30 + lNameLen + lExtraLen;
+    const rawSlice = bytes.subarray(dataStart, dataStart + compSize);
+
+    let inflated: Uint8Array;
+    if (method === 0) {
+      inflated = rawSlice;
+    } else if (method === 8) {
+      inflated = await inflateRawBytes(rawSlice);
+    } else {
+      continue;
+    }
+
+    files.set(fileName.replace(/^\/+/, ''), decoder.decode(inflated));
+  }
+
+  return files;
+}
+
+function colLettersToZeroIndex(ref: string): number {
+  const letters = ref.replace(/[^A-Za-z]/g, '').toUpperCase();
+  let col = 0;
+  for (let i = 0; i < letters.length; i++) {
+    col = col * 26 + (letters.charCodeAt(i) - 64);
+  }
+  return Math.max(0, col - 1);
+}
+
+function parseSharedStrings(xml: string | undefined): string[] {
+  if (!xml) return [];
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  const siList = Array.from(doc.getElementsByTagName('si'));
+  return siList.map((si) => {
+    const tList = Array.from(si.getElementsByTagName('t'));
+    return tList.map((t) => t.textContent || '').join('');
+  });
+}
+
+function resolveFirstSheetPath(files: Map<string, string>): string {
+  const workbookXml = files.get('xl/workbook.xml');
+  const relsXml = files.get('xl/_rels/workbook.xml.rels');
+  if (workbookXml && relsXml) {
+    const wbDoc = new DOMParser().parseFromString(workbookXml, 'application/xml');
+    const relDoc = new DOMParser().parseFromString(relsXml, 'application/xml');
+    const firstSheet = wbDoc.getElementsByTagName('sheet')[0];
+    const rId = firstSheet?.getAttribute('r:id') || firstSheet?.getAttribute('id');
+    if (rId) {
+      const rels = Array.from(relDoc.getElementsByTagName('Relationship'));
+      const matched = rels.find((el) => el.getAttribute('Id') === rId);
+      const target = matched?.getAttribute('Target');
+      if (target) {
+        const cleanTarget = target.replace(/^\/+/, '');
+        return cleanTarget.startsWith('xl/') ? cleanTarget : `xl/${cleanTarget}`;
+      }
+    }
+  }
+  return 'xl/worksheets/sheet1.xml';
+}
+
+function parseWorksheetMatrix(sheetXml: string, sharedStrings: string[]): string[][] {
+  const doc = new DOMParser().parseFromString(sheetXml, 'application/xml');
+  const rowEls = Array.from(doc.getElementsByTagName('row'));
+  const matrix: string[][] = [];
+
+  for (const rowEl of rowEls) {
+    const rowArr: string[] = [];
+    const cellEls = Array.from(rowEl.getElementsByTagName('c'));
+    let fallbackCol = 0;
+
+    for (const c of cellEls) {
+      const ref = c.getAttribute('r') || '';
+      const colIdx = ref ? colLettersToZeroIndex(ref) : fallbackCol;
+      fallbackCol = colIdx + 1;
+
+      const type = c.getAttribute('t') || 'n';
+      let value = '';
+
+      if (type === 'inlineStr') {
+        const tEls = Array.from(c.getElementsByTagName('t'));
+        value = tEls.map((t) => t.textContent || '').join('');
+      } else {
+        const vEl = c.getElementsByTagName('v')[0];
+        const rawVal = vEl?.textContent || '';
+        if (type === 's') {
+          const ssIdx = Number(rawVal);
+          value = Number.isInteger(ssIdx) && sharedStrings[ssIdx] !== undefined ? sharedStrings[ssIdx] : rawVal;
+        } else {
+          value = rawVal;
+        }
+      }
+
+      rowArr[colIdx] = value;
+    }
+
+    for (let k = 0; k < rowArr.length; k++) {
+      if (rowArr[k] === undefined) rowArr[k] = '';
+    }
+    matrix.push(rowArr);
+  }
+
+  return matrix;
+}
+
+export async function parseEmployeeUploadFile(file: File): Promise<ParsedEmployeeFile> {
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith('.csv') || lower.endsWith('.txt')) {
+    const text = await file.text();
+    const matrix = parseCsvMatrix(text);
+    return buildValidatedRows(matrix);
+  }
+
+  if (lower.endsWith('.xlsx')) {
+    const buf = await file.arrayBuffer();
+    const entries = await unzipXlsxEntries(buf);
+    const sharedStrings = parseSharedStrings(entries.get('xl/sharedStrings.xml'));
+    const sheetPath = resolveFirstSheetPath(entries);
+    const sheetXml = entries.get(sheetPath);
+    if (!sheetXml) {
+      throw new Error('Sheet pertama tidak ditemukan di dalam file Excel (.xlsx).');
+    }
+    const matrix = parseWorksheetMatrix(sheetXml, sharedStrings);
+    return buildValidatedRows(matrix);
+  }
+
+  throw new Error('Format file harus .xlsx (Excel) atau .csv.');
+}

@@ -16,14 +16,21 @@ import {
   haversineDistanceMeters,
   computeMonthlyRecap,
   seedDemoData,
+  normalizeEmployeeCategory,
+  resolveEmployeeGpsTarget,
+  resolveShiftSchedule,
   type ActivityCategory,
   type DailyAttendanceRow,
   type DailyStatus,
+  type EmployeeCategory,
   type ScheduleRow,
   type UserRole,
   type UserRow,
 } from './server/db.ts';
-import { generateMonthlyExcelBuffer } from './server/excel.ts';
+import {
+  generateEmployeeTemplateBuffer,
+  generateMonthlyExcelBuffer,
+} from './server/excel.ts';
 
 interface AuthenticatedRequest extends Request {
   currentUser?: UserRow;
@@ -189,6 +196,15 @@ async function startServer() {
         checkin_start: settings.checkin_start,
         checkin_deadline: settings.checkin_deadline,
         checkout_start: settings.checkout_start,
+        shift_pagi_start: settings.shift_pagi_start,
+        shift_pagi_deadline: settings.shift_pagi_deadline,
+        shift_pagi_end: settings.shift_pagi_end,
+        shift_sore_start: settings.shift_sore_start,
+        shift_sore_deadline: settings.shift_sore_deadline,
+        shift_sore_end: settings.shift_sore_end,
+        shift_malam_start: settings.shift_malam_start,
+        shift_malam_deadline: settings.shift_malam_deadline,
+        shift_malam_end: settings.shift_malam_end,
       },
       serverNow: now,
       activeSchedules,
@@ -204,6 +220,7 @@ async function startServer() {
       action_type,
       schedule_id,
       status_mode,
+      shift_type,
       lat,
       lng,
       accuracy,
@@ -274,6 +291,14 @@ async function startServer() {
         return;
       }
 
+      const shiftRes = resolveShiftSchedule(user, shift_type, settings, now.hmStr);
+      if (!shiftRes.ok) {
+        res.status(400).json({ error: shiftRes.error });
+        return;
+      }
+
+      const gpsTarget = resolveEmployeeGpsTarget(user, settings);
+
       if (mode === 'Izin' || mode === 'Sakit') {
         if (!cleanNote || cleanNote.length < 5) {
           res.status(400).json({
@@ -283,15 +308,26 @@ async function startServer() {
         }
         db.prepare(
           `INSERT INTO daily_attendance
-           (user_id, attendance_date, check_in_time, check_in_lat, check_in_lng, check_in_distance_m, check_in_accuracy_m, check_in_status, check_in_note, created_at)
-           VALUES (?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?)`
-        ).run(user.id, now.dateStr, now.timeStr, mode, cleanNote, `${now.dateStr} ${now.timeStr}`);
+           (user_id, attendance_date, shift_type, check_in_time, check_in_lat, check_in_lng, check_in_distance_m, check_in_accuracy_m, check_in_status, check_in_note, created_at)
+           VALUES (?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?)`
+        ).run(
+          user.id,
+          now.dateStr,
+          shiftRes.shiftType,
+          now.timeStr,
+          mode,
+          cleanNote,
+          `${now.dateStr} ${now.timeStr}`
+        );
 
         res.status(201).json({
           ok: true,
           employee_name: user.name,
           unit_poli: user.unit_poli,
           jabatan: user.jabatan,
+          jenis_karyawan: normalizeEmployeeCategory(user.jenis_karyawan),
+          location_name: gpsTarget.ok ? gpsTarget.locationName : user.lokasi_tugas,
+          shift_label: shiftRes.label,
           action_label: `Absen Harian (${mode})`,
           status: mode,
           timestamp_wib: `${now.dateStr} ${now.timeStr} WIB`,
@@ -304,10 +340,10 @@ async function startServer() {
         res.status(400).json({ error: 'Koordinat GPS wajib aktif untuk Absen Masuk.' });
         return;
       }
-      const distanceM = haversineDistanceMeters(numLat, numLng, settings.lat, settings.lng);
 
-      let finalStatus: DailyStatus =
-        now.hmStr > settings.checkin_deadline ? 'Terlambat' : 'Tepat Waktu';
+      let finalStatus: DailyStatus = shiftRes.isLate ? 'Terlambat' : 'Tepat Waktu';
+      let distanceM: number;
+      let targetLocationName: string;
 
       if (mode === 'Tugas Luar') {
         if (!cleanNote || cleanNote.length < 5) {
@@ -317,20 +353,33 @@ async function startServer() {
           return;
         }
         finalStatus = 'Tugas Luar';
-      } else if (distanceM > settings.radius_meters) {
-        res.status(400).json({
-          error: `Lokasi Anda berjarak ${distanceM} m dari ${settings.puskesmas_name} (maksimal radius ${settings.radius_meters} m). Pilih "Tugas Luar" jika bertugas di lapangan.`,
-        });
-        return;
+        const refLat = gpsTarget.ok ? gpsTarget.lat : settings.lat;
+        const refLng = gpsTarget.ok ? gpsTarget.lng : settings.lng;
+        distanceM = haversineDistanceMeters(numLat, numLng, refLat, refLng);
+        targetLocationName = gpsTarget.ok ? gpsTarget.locationName : settings.puskesmas_name;
+      } else {
+        if (!gpsTarget.ok) {
+          res.status(400).json({ error: gpsTarget.error });
+          return;
+        }
+        distanceM = haversineDistanceMeters(numLat, numLng, gpsTarget.lat, gpsTarget.lng);
+        targetLocationName = gpsTarget.locationName;
+        if (distanceM > gpsTarget.radius) {
+          res.status(400).json({
+            error: `Lokasi Anda berjarak ${distanceM} m dari ${gpsTarget.locationName} (maksimal radius ${gpsTarget.radius} m). Pilih "Tugas Luar" jika bertugas di lapangan.`,
+          });
+          return;
+        }
       }
 
       db.prepare(
         `INSERT INTO daily_attendance
-         (user_id, attendance_date, check_in_time, check_in_lat, check_in_lng, check_in_distance_m, check_in_accuracy_m, check_in_status, check_in_note, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         (user_id, attendance_date, shift_type, check_in_time, check_in_lat, check_in_lng, check_in_distance_m, check_in_accuracy_m, check_in_status, check_in_note, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         user.id,
         now.dateStr,
+        shiftRes.shiftType,
         now.timeStr,
         numLat,
         numLng,
@@ -346,7 +395,10 @@ async function startServer() {
         employee_name: user.name,
         unit_poli: user.unit_poli,
         jabatan: user.jabatan,
-        action_label: 'Absen Masuk Harian (GPS)',
+        jenis_karyawan: normalizeEmployeeCategory(user.jenis_karyawan),
+        location_name: targetLocationName,
+        shift_label: shiftRes.label,
+        action_label: `Absen Masuk (${shiftRes.label})`,
         status: finalStatus,
         timestamp_wib: `${now.dateStr} ${now.timeStr} WIB`,
         distance_m: distanceM,
@@ -355,11 +407,22 @@ async function startServer() {
     }
 
     if (action_type === 'daily_out') {
-      const existing = db
+      let existing = db
         .prepare(
           'SELECT * FROM daily_attendance WHERE user_id = ? AND attendance_date = ?'
         )
         .get(user.id, now.dateStr) as DailyAttendanceRow | undefined;
+
+      if (!existing) {
+        existing = db
+          .prepare(
+            `SELECT * FROM daily_attendance
+             WHERE user_id = ? AND shift_type = 'malam' AND check_out_time IS NULL
+               AND check_in_status NOT IN ('Izin', 'Sakit')
+             ORDER BY attendance_date DESC LIMIT 1`
+          )
+          .get(user.id) as DailyAttendanceRow | undefined;
+      }
 
       if (!existing) {
         res.status(400).json({ error: `${user.name} belum melakukan Absen Masuk hari ini.` });
@@ -379,14 +442,25 @@ async function startServer() {
         res.status(400).json({ error: 'Koordinat GPS wajib aktif untuk Absen Pulang.' });
         return;
       }
-      const distanceM = haversineDistanceMeters(numLat, numLng, settings.lat, settings.lng);
+
+      const gpsTarget = resolveEmployeeGpsTarget(user, settings);
+      if (!gpsTarget.ok && existing.check_in_status !== 'Tugas Luar') {
+        res.status(400).json({ error: gpsTarget.error });
+        return;
+      }
+      const refLat = gpsTarget.ok ? gpsTarget.lat : settings.lat;
+      const refLng = gpsTarget.ok ? gpsTarget.lng : settings.lng;
+      const refRadius = gpsTarget.ok ? gpsTarget.radius : settings.radius_meters;
+      const targetLocationName = gpsTarget.ok ? gpsTarget.locationName : settings.puskesmas_name;
+      const distanceM = haversineDistanceMeters(numLat, numLng, refLat, refLng);
+
       if (
         existing.check_in_status !== 'Tugas Luar' &&
-        distanceM > settings.radius_meters &&
+        distanceM > refRadius &&
         !cleanNote
       ) {
         res.status(400).json({
-          error: `Jarak GPS ${distanceM} m di luar radius ${settings.radius_meters} m. Isi keterangan jika pulang dari tugas lapangan.`,
+          error: `Jarak GPS ${distanceM} m di luar radius ${targetLocationName} (${refRadius} m). Isi keterangan jika pulang dari tugas lapangan.`,
         });
         return;
       }
@@ -402,6 +476,16 @@ async function startServer() {
         employee_name: user.name,
         unit_poli: user.unit_poli,
         jabatan: user.jabatan,
+        jenis_karyawan: normalizeEmployeeCategory(user.jenis_karyawan),
+        location_name: targetLocationName,
+        shift_label:
+          existing.shift_type === 'pagi'
+            ? 'Shift Pagi'
+            : existing.shift_type === 'sore'
+              ? 'Shift Sore'
+              : existing.shift_type === 'malam'
+                ? 'Shift Malam'
+                : 'Reguler',
         action_label: 'Absen Pulang Harian (GPS)',
         status: 'Pulang Tercatat',
         timestamp_wib: `${now.dateStr} ${now.timeStr} WIB`,
@@ -701,15 +785,31 @@ async function startServer() {
 
   // Active automatic reminders for current user & WIB clock
   app.get('/api/reminders', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-    const uid = req.currentUser!.id;
+    const user = req.currentUser!;
+    const uid = user.id;
     const now = getJakartaNow();
     const settings = getSettings();
+    const gpsTarget = resolveEmployeeGpsTarget(user, settings);
+    const targetLocationName = gpsTarget.ok
+      ? gpsTarget.locationName
+      : user.lokasi_tugas || settings.puskesmas_name;
 
-    const todayDaily = db
+    let todayDaily = db
       .prepare(
         'SELECT * FROM daily_attendance WHERE user_id = ? AND attendance_date = ?'
       )
       .get(uid, now.dateStr) as DailyAttendanceRow | undefined;
+
+    if (!todayDaily) {
+      todayDaily = db
+        .prepare(
+          `SELECT * FROM daily_attendance
+           WHERE user_id = ? AND shift_type = 'malam' AND check_out_time IS NULL
+             AND check_in_status NOT IN ('Izin', 'Sakit')
+           ORDER BY attendance_date DESC LIMIT 1`
+        )
+        .get(uid) as DailyAttendanceRow | undefined;
+    }
 
     const todaySchedules = db
       .prepare('SELECT * FROM schedules WHERE event_date = ? ORDER BY start_time ASC')
@@ -749,52 +849,96 @@ async function startServer() {
     }
 
     const reminders: ReminderItem[] = [];
-    const isWorkday = settings.workdays.includes(now.weekday);
+    const isRawatInap = user.jenis_karyawan === 'rawat_inap';
+    const isWorkday = isRawatInap || settings.workdays.includes(now.weekday);
 
     if (isWorkday) {
-      const deadlineMin = toMinutes(settings.checkin_deadline);
-      const startMin = toMinutes(settings.checkin_start);
-      const checkoutMin = toMinutes(settings.checkout_start);
-
-      if (!todayDaily) {
-        const delta = deadlineMin - nowMin;
-        if (nowMin >= startMin - settings.reminder_minutes) {
+      if (isRawatInap) {
+        if (!todayDaily) {
           reminders.push({
-            id: `daily-in-${now.dateStr}`,
+            id: `daily-in-ri-${now.dateStr}`,
             type: 'daily_in',
-            title: 'Absen Masuk Harian (GPS)',
-            schedule_time: `${settings.checkin_start} – ${settings.checkin_deadline} WIB`,
+            title: 'Absen Masuk Shift Rawat Inap (GPS)',
+            schedule_time: `Pagi ${settings.shift_pagi_start} · Sore ${settings.shift_sore_start} · Malam ${settings.shift_malam_start}`,
             location: settings.puskesmas_name,
-            urgency: delta < 0 ? 'missed_warning' : delta <= settings.reminder_minutes ? 'active' : 'upcoming',
-            minutes_delta: delta,
+            urgency: 'active',
+            minutes_delta: 0,
             completed: false,
-            message:
-              delta < 0
-                ? `Batas absen masuk (${settings.checkin_deadline} WIB) telah lewat ${Math.abs(delta)} menit. Segera lakukan absensi GPS.`
-                : `Jadwal absen masuk sebelum ${settings.checkin_deadline} WIB (${delta} menit tersisa).`,
+            message: 'Pilih Shift Pagi, Sore, atau Malam sesuai jadwal jaga Anda di Gedung Puskesmas Kebonagung.',
+          });
+        } else if (
+          !todayDaily.check_out_time &&
+          todayDaily.check_in_status !== 'Izin' &&
+          todayDaily.check_in_status !== 'Sakit'
+        ) {
+          const shiftEnd =
+            todayDaily.shift_type === 'pagi'
+              ? settings.shift_pagi_end
+              : todayDaily.shift_type === 'sore'
+                ? settings.shift_sore_end
+                : settings.shift_malam_end;
+          reminders.push({
+            id: `daily-out-ri-${todayDaily.attendance_date}`,
+            type: 'daily_out',
+            title: `Absen Pulang Shift ${todayDaily.shift_type.toUpperCase()}`,
+            schedule_time: `Selesai ${shiftEnd} WIB`,
+            location: settings.puskesmas_name,
+            urgency: 'upcoming',
+            minutes_delta: 0,
+            completed: false,
+            message: `Jangan lupa catat Absen Pulang GPS setelah selesai jaga shift (pukul ${shiftEnd} WIB).`,
           });
         }
-      } else if (
-        !todayDaily.check_out_time &&
-        todayDaily.check_in_status !== 'Izin' &&
-        todayDaily.check_in_status !== 'Sakit'
-      ) {
-        const deltaOut = checkoutMin - nowMin;
-        if (nowMin >= checkoutMin - settings.reminder_minutes) {
-          reminders.push({
-            id: `daily-out-${now.dateStr}`,
-            type: 'daily_out',
-            title: 'Absen Pulang Harian (GPS)',
-            schedule_time: `Mulai ${settings.checkout_start} WIB`,
-            location: settings.puskesmas_name,
-            urgency: deltaOut <= 0 ? 'active' : 'upcoming',
-            minutes_delta: deltaOut,
-            completed: false,
-            message:
-              deltaOut <= 0
-                ? 'Waktu pulang kerja telah tiba. Jangan lupa melakukan Absen Pulang GPS.'
-                : `Persiapan Absen Pulang dalam ${deltaOut} menit (${settings.checkout_start} WIB).`,
-          });
+      } else {
+        const deadlineMin = toMinutes(settings.checkin_deadline);
+        const startMin = toMinutes(settings.checkin_start);
+        const checkoutMin = toMinutes(settings.checkout_start);
+
+        if (!todayDaily) {
+          const delta = deadlineMin - nowMin;
+          if (nowMin >= startMin - settings.reminder_minutes) {
+            reminders.push({
+              id: `daily-in-${now.dateStr}`,
+              type: 'daily_in',
+              title: 'Absen Masuk Harian (GPS)',
+              schedule_time: `${settings.checkin_start} – ${settings.checkin_deadline} WIB`,
+              location: targetLocationName,
+              urgency:
+                delta < 0
+                  ? 'missed_warning'
+                  : delta <= settings.reminder_minutes
+                    ? 'active'
+                    : 'upcoming',
+              minutes_delta: delta,
+              completed: false,
+              message:
+                delta < 0
+                  ? `Batas absen masuk (${settings.checkin_deadline} WIB) telah lewat ${Math.abs(delta)} menit. Segera lakukan absensi GPS di ${targetLocationName}.`
+                  : `Jadwal absen masuk sebelum ${settings.checkin_deadline} WIB di ${targetLocationName} (${delta} menit tersisa).`,
+            });
+          }
+        } else if (
+          !todayDaily.check_out_time &&
+          todayDaily.check_in_status !== 'Izin' &&
+          todayDaily.check_in_status !== 'Sakit'
+        ) {
+          const deltaOut = checkoutMin - nowMin;
+          if (nowMin >= checkoutMin - settings.reminder_minutes) {
+            reminders.push({
+              id: `daily-out-${now.dateStr}`,
+              type: 'daily_out',
+              title: 'Absen Pulang Harian (GPS)',
+              schedule_time: `Mulai ${settings.checkout_start} WIB`,
+              location: targetLocationName,
+              urgency: deltaOut <= 0 ? 'active' : 'upcoming',
+              minutes_delta: deltaOut,
+              completed: false,
+              message:
+                deltaOut <= 0
+                  ? `Waktu pulang kerja telah tiba. Jangan lupa melakukan Absen Pulang GPS di ${targetLocationName}.`
+                  : `Persiapan Absen Pulang dalam ${deltaOut} menit (${settings.checkout_start} WIB).`,
+            });
+          }
         }
       }
     }
@@ -834,11 +978,22 @@ async function startServer() {
   // Daily GPS Attendance Routes
   app.get('/api/attendance/today', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     const now = getJakartaNow();
-    const record = db
+    let record = db
       .prepare(
         'SELECT * FROM daily_attendance WHERE user_id = ? AND attendance_date = ?'
       )
       .get(req.currentUser!.id, now.dateStr) as DailyAttendanceRow | undefined;
+
+    if (!record) {
+      record = db
+        .prepare(
+          `SELECT * FROM daily_attendance
+           WHERE user_id = ? AND shift_type = 'malam' AND check_out_time IS NULL
+             AND check_in_status NOT IN ('Izin', 'Sakit')
+           ORDER BY attendance_date DESC LIMIT 1`
+        )
+        .get(req.currentUser!.id) as DailyAttendanceRow | undefined;
+    }
 
     const recent = db
       .prepare(
@@ -858,11 +1013,12 @@ async function startServer() {
     '/api/attendance/daily/check-in',
     requireAuth,
     (req: AuthenticatedRequest, res: Response) => {
-      const uid = req.currentUser!.id;
+      const user = req.currentUser!;
+      const uid = user.id;
       const now = getJakartaNow();
       const settings = getSettings();
 
-      const { lat, lng, accuracy, status_mode, note } = req.body || {};
+      const { lat, lng, accuracy, status_mode, shift_type, note } = req.body || {};
       const cleanNote = typeof note === 'string' ? note.trim().slice(0, 300) : null;
       const mode = typeof status_mode === 'string' ? status_mode : 'Hadir';
 
@@ -877,6 +1033,12 @@ async function startServer() {
         return;
       }
 
+      const shiftRes = resolveShiftSchedule(user, shift_type, settings, now.hmStr);
+      if (!shiftRes.ok) {
+        res.status(400).json({ error: shiftRes.error });
+        return;
+      }
+
       if (mode === 'Izin' || mode === 'Sakit') {
         if (!cleanNote || cleanNote.length < 5) {
           res.status(400).json({
@@ -887,10 +1049,18 @@ async function startServer() {
         const info = db
           .prepare(
             `INSERT INTO daily_attendance
-             (user_id, attendance_date, check_in_time, check_in_lat, check_in_lng, check_in_distance_m, check_in_accuracy_m, check_in_status, check_in_note, created_at)
-             VALUES (?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?)`
+             (user_id, attendance_date, shift_type, check_in_time, check_in_lat, check_in_lng, check_in_distance_m, check_in_accuracy_m, check_in_status, check_in_note, created_at)
+             VALUES (?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?)`
           )
-          .run(uid, now.dateStr, now.timeStr, mode, cleanNote, `${now.dateStr} ${now.timeStr}`);
+          .run(
+            uid,
+            now.dateStr,
+            shiftRes.shiftType,
+            now.timeStr,
+            mode,
+            cleanNote,
+            `${now.dateStr} ${now.timeStr}`
+          );
         const created = db
           .prepare('SELECT * FROM daily_attendance WHERE id = ?')
           .get(Number(info.lastInsertRowid)) as DailyAttendanceRow;
@@ -909,15 +1079,9 @@ async function startServer() {
         return;
       }
 
-      const distanceM = haversineDistanceMeters(
-        numLat,
-        numLng,
-        settings.lat,
-        settings.lng
-      );
-
-      let finalStatus: DailyStatus =
-        now.hmStr > settings.checkin_deadline ? 'Terlambat' : 'Tepat Waktu';
+      const gpsTarget = resolveEmployeeGpsTarget(user, settings);
+      let finalStatus: DailyStatus = shiftRes.isLate ? 'Terlambat' : 'Tepat Waktu';
+      let distanceM: number;
 
       if (mode === 'Tugas Luar') {
         if (!cleanNote || cleanNote.length < 5) {
@@ -927,24 +1091,35 @@ async function startServer() {
           return;
         }
         finalStatus = 'Tugas Luar';
-      } else if (distanceM > settings.radius_meters) {
-        res.status(400).json({
-          error: `Lokasi Anda berjarak ${distanceM} m dari ${settings.puskesmas_name} (maksimal radius ${settings.radius_meters} m). Gunakan mode "Tugas Luar" jika sedang bertugas di lapangan.`,
-          distance_m: distanceM,
-          max_radius_m: settings.radius_meters,
-        });
-        return;
+        const refLat = gpsTarget.ok ? gpsTarget.lat : settings.lat;
+        const refLng = gpsTarget.ok ? gpsTarget.lng : settings.lng;
+        distanceM = haversineDistanceMeters(numLat, numLng, refLat, refLng);
+      } else {
+        if (!gpsTarget.ok) {
+          res.status(400).json({ error: gpsTarget.error });
+          return;
+        }
+        distanceM = haversineDistanceMeters(numLat, numLng, gpsTarget.lat, gpsTarget.lng);
+        if (distanceM > gpsTarget.radius) {
+          res.status(400).json({
+            error: `Lokasi Anda berjarak ${distanceM} m dari ${gpsTarget.locationName} (maksimal radius ${gpsTarget.radius} m). Gunakan mode "Tugas Luar" jika sedang bertugas di lapangan.`,
+            distance_m: distanceM,
+            max_radius_m: gpsTarget.radius,
+          });
+          return;
+        }
       }
 
       const info = db
         .prepare(
           `INSERT INTO daily_attendance
-           (user_id, attendance_date, check_in_time, check_in_lat, check_in_lng, check_in_distance_m, check_in_accuracy_m, check_in_status, check_in_note, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           (user_id, attendance_date, shift_type, check_in_time, check_in_lat, check_in_lng, check_in_distance_m, check_in_accuracy_m, check_in_status, check_in_note, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           uid,
           now.dateStr,
+          shiftRes.shiftType,
           now.timeStr,
           numLat,
           numLng,
@@ -966,17 +1141,29 @@ async function startServer() {
     '/api/attendance/daily/check-out',
     requireAuth,
     (req: AuthenticatedRequest, res: Response) => {
-      const uid = req.currentUser!.id;
+      const user = req.currentUser!;
+      const uid = user.id;
       const now = getJakartaNow();
       const settings = getSettings();
       const { lat, lng, note } = req.body || {};
       const cleanNote = typeof note === 'string' ? note.trim().slice(0, 300) : null;
 
-      const existing = db
+      let existing = db
         .prepare(
           'SELECT * FROM daily_attendance WHERE user_id = ? AND attendance_date = ?'
         )
         .get(uid, now.dateStr) as DailyAttendanceRow | undefined;
+
+      if (!existing) {
+        existing = db
+          .prepare(
+            `SELECT * FROM daily_attendance
+             WHERE user_id = ? AND shift_type = 'malam' AND check_out_time IS NULL
+               AND check_in_status NOT IN ('Izin', 'Sakit')
+             ORDER BY attendance_date DESC LIMIT 1`
+          )
+          .get(uid) as DailyAttendanceRow | undefined;
+      }
 
       if (!existing) {
         res.status(400).json({ error: 'Anda belum melakukan Absen Masuk hari ini.' });
@@ -998,20 +1185,25 @@ async function startServer() {
         return;
       }
 
-      const distanceM = haversineDistanceMeters(
-        numLat,
-        numLng,
-        settings.lat,
-        settings.lng
-      );
+      const gpsTarget = resolveEmployeeGpsTarget(user, settings);
+      if (!gpsTarget.ok && existing.check_in_status !== 'Tugas Luar') {
+        res.status(400).json({ error: gpsTarget.error });
+        return;
+      }
+
+      const refLat = gpsTarget.ok ? gpsTarget.lat : settings.lat;
+      const refLng = gpsTarget.ok ? gpsTarget.lng : settings.lng;
+      const refRadius = gpsTarget.ok ? gpsTarget.radius : settings.radius_meters;
+      const targetLocationName = gpsTarget.ok ? gpsTarget.locationName : settings.puskesmas_name;
+      const distanceM = haversineDistanceMeters(numLat, numLng, refLat, refLng);
 
       if (
         existing.check_in_status !== 'Tugas Luar' &&
-        distanceM > settings.radius_meters &&
+        distanceM > refRadius &&
         !cleanNote
       ) {
         res.status(400).json({
-          error: `Jarak GPS ${distanceM} m di luar radius ${settings.radius_meters} m. Jika pulang dari tugas lapangan, isi catatan keterangan.`,
+          error: `Jarak GPS ${distanceM} m di luar radius ${targetLocationName} (${refRadius} m). Jika pulang dari tugas lapangan, isi catatan keterangan.`,
           distance_m: distanceM,
         });
         return;
@@ -1040,7 +1232,8 @@ async function startServer() {
       const rows = db
         .prepare(
           `SELECT u.id as user_id, u.nip_nik, u.name, u.jabatan, u.unit_poli, u.status_pegawai,
-                  d.check_in_time, d.check_out_time, d.check_in_status, d.check_in_distance_m, d.check_in_note
+                  u.jenis_karyawan, u.lokasi_tugas,
+                  d.shift_type, d.check_in_time, d.check_out_time, d.check_in_status, d.check_in_distance_m, d.check_in_note
            FROM users u
            LEFT JOIN daily_attendance d ON d.user_id = u.id AND d.attendance_date = ?
            WHERE u.is_active = 1
@@ -1409,8 +1602,20 @@ async function startServer() {
     requireAuth,
     requireAdmin,
     (req: AuthenticatedRequest, res: Response) => {
-      const { nip_nik, name, jabatan, unit_poli, status_pegawai, role, password } =
-        req.body || {};
+      const {
+        nip_nik,
+        name,
+        jabatan,
+        unit_poli,
+        status_pegawai,
+        role,
+        password,
+        jenis_karyawan,
+        lokasi_tugas,
+        lokasi_lat,
+        lokasi_lng,
+        lokasi_radius_m,
+      } = req.body || {};
 
       const cleanNip = typeof nip_nik === 'string' ? nip_nik.trim() : '';
       const cleanName = typeof name === 'string' ? name.trim() : '';
@@ -1418,6 +1623,7 @@ async function startServer() {
       const cleanUnit = typeof unit_poli === 'string' ? unit_poli.trim() : '';
       const cleanStatus = typeof status_pegawai === 'string' ? status_pegawai.trim() : 'PNS';
       const cleanRole: UserRole = role === 'admin' ? 'admin' : 'pegawai';
+      const cleanJenis: EmployeeCategory = normalizeEmployeeCategory(jenis_karyawan);
       const rawPassword = typeof password === 'string' ? password : '';
       const cleanPassword = rawPassword === '' ? 'pkmkba1234' : rawPassword;
 
@@ -1430,12 +1636,54 @@ async function startServer() {
         return;
       }
 
+      let cleanLokasiTugas =
+        typeof lokasi_tugas === 'string' && lokasi_tugas.trim()
+          ? lokasi_tugas.trim().slice(0, 120)
+          : cleanJenis === 'pustu_polindes'
+            ? cleanUnit
+            : 'UPT Puskesmas Kebonagung';
+      let cleanLokasiLat: number | null = null;
+      let cleanLokasiLng: number | null = null;
+      let cleanLokasiRadius: number | null = null;
+
+      if (cleanJenis === 'pustu_polindes') {
+        const hasLat = lokasi_lat !== undefined && lokasi_lat !== null && lokasi_lat !== '';
+        const hasLng = lokasi_lng !== undefined && lokasi_lng !== null && lokasi_lng !== '';
+        if (!hasLat || !hasLng) {
+          res.status(400).json({
+            error: 'Pegawai Pustu / Polindes wajib memiliki koordinat Latitude dan Longitude gedung desa.',
+          });
+          return;
+        }
+        const parsedLat = Number(lokasi_lat);
+        const parsedLng = Number(lokasi_lng);
+        if (
+          !Number.isFinite(parsedLat) ||
+          !Number.isFinite(parsedLng) ||
+          parsedLat < -90 ||
+          parsedLat > 90 ||
+          parsedLng < -180 ||
+          parsedLng > 180
+        ) {
+          res.status(400).json({ error: 'Koordinat GPS Pustu / Polindes tidak valid.' });
+          return;
+        }
+        cleanLokasiLat = parsedLat;
+        cleanLokasiLng = parsedLng;
+        cleanLokasiRadius =
+          lokasi_radius_m !== undefined && lokasi_radius_m !== null && lokasi_radius_m !== ''
+            ? Math.max(25, Math.min(10000, Math.round(Number(lokasi_radius_m) || 150)))
+            : 150;
+      } else {
+        cleanLokasiTugas = 'UPT Puskesmas Kebonagung';
+      }
+
       const now = getJakartaNow();
       try {
         const info = db
           .prepare(
-            `INSERT INTO users (nip_nik, name, jabatan, unit_poli, status_pegawai, role, password_hash, is_active, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`
+            `INSERT INTO users (nip_nik, name, jabatan, unit_poli, status_pegawai, role, jenis_karyawan, lokasi_tugas, lokasi_lat, lokasi_lng, lokasi_radius_m, password_hash, is_active, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
           )
           .run(
             cleanNip,
@@ -1444,6 +1692,11 @@ async function startServer() {
             cleanUnit,
             cleanStatus,
             cleanRole,
+            cleanJenis,
+            cleanLokasiTugas,
+            cleanLokasiLat,
+            cleanLokasiLng,
+            cleanLokasiRadius,
             hashPassword(cleanPassword),
             `${now.dateStr} ${now.timeStr}`
           );
@@ -1454,6 +1707,191 @@ async function startServer() {
       } catch {
         res.status(409).json({ error: 'NIP / NIK tersebut sudah terdaftar.' });
       }
+    }
+  );
+
+  app.get(
+    '/api/users/template',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const withData = req.query.with_data === '1' || req.query.with_data === 'true';
+      const buf = await generateEmployeeTemplateBuffer(withData);
+      const filename = withData
+        ? 'Data_Pegawai_Puskesmas_Kebonagung.xlsx'
+        : 'Format_Data_Pegawai_Puskesmas_Kebonagung.xlsx';
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(buf);
+    }
+  );
+
+  app.post(
+    '/api/users/bulk',
+    requireAuth,
+    requireAdmin,
+    (req: AuthenticatedRequest, res: Response) => {
+      const { rows, mode } = req.body || {};
+      if (!Array.isArray(rows) || rows.length === 0) {
+        res.status(400).json({ error: 'Tidak ada baris data pegawai untuk diunggah.' });
+        return;
+      }
+      if (rows.length > 500) {
+        res.status(400).json({ error: 'Maksimal 500 data pegawai per unggahan.' });
+        return;
+      }
+
+      const importMode = mode === 'skip_existing' ? 'skip_existing' : 'upsert';
+      const now = getJakartaNow();
+      const createdAt = `${now.dateStr} ${now.timeStr}`;
+
+      let inserted = 0;
+      let updated = 0;
+      let skipped = 0;
+      const failed: Array<{ rowNumber: number; nip_nik: string; error: string }> = [];
+
+      const findByNip = db.prepare('SELECT * FROM users WHERE nip_nik = ?');
+      const insertStmt = db.prepare(
+        `INSERT INTO users (nip_nik, name, jabatan, unit_poli, status_pegawai, role, jenis_karyawan, lokasi_tugas, lokasi_lat, lokasi_lng, lokasi_radius_m, password_hash, is_active, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+      );
+      const updateStmt = db.prepare(
+        `UPDATE users
+         SET name = ?, jabatan = ?, unit_poli = ?, status_pegawai = ?, role = ?,
+             jenis_karyawan = ?, lokasi_tugas = ?, lokasi_lat = ?, lokasi_lng = ?, lokasi_radius_m = ?
+         WHERE id = ?`
+      );
+      const updatePassStmt = db.prepare('UPDATE users SET password_hash = ? WHERE id = ?');
+
+      const bulkTx = db.transaction(() => {
+        rows.forEach((raw: Record<string, unknown>, idx: number) => {
+          const rowNum = Number(raw?.rowNumber) || idx + 2;
+          const cleanNip = typeof raw?.nip_nik === 'string' ? raw.nip_nik.trim() : '';
+          const cleanName = typeof raw?.name === 'string' ? raw.name.trim() : '';
+          const cleanJabatan = typeof raw?.jabatan === 'string' ? raw.jabatan.trim() : '';
+          const cleanUnit = typeof raw?.unit_poli === 'string' ? raw.unit_poli.trim() : '';
+          const cleanStatus =
+            typeof raw?.status_pegawai === 'string' && raw.status_pegawai.trim()
+              ? raw.status_pegawai.trim()
+              : 'PNS';
+          const cleanRole: UserRole = raw?.role === 'admin' ? 'admin' : 'pegawai';
+          const cleanJenis: EmployeeCategory = normalizeEmployeeCategory(raw?.jenis_karyawan);
+          const rawPass = typeof raw?.password === 'string' ? raw.password : '';
+
+          if (cleanNip.length < 5 || cleanNip.length > 32) {
+            failed.push({ rowNumber: rowNum, nip_nik: cleanNip, error: 'NIP/NIK harus 5–32 karakter.' });
+            return;
+          }
+          if (cleanName.length < 3 || !cleanJabatan || !cleanUnit) {
+            failed.push({ rowNumber: rowNum, nip_nik: cleanNip, error: 'Nama, Jabatan, dan Unit/Poli wajib diisi.' });
+            return;
+          }
+          if (rawPass !== '' && rawPass.length < 6) {
+            failed.push({ rowNumber: rowNum, nip_nik: cleanNip, error: 'Password minimal 6 karakter.' });
+            return;
+          }
+
+          let cleanLokasiTugas =
+            typeof raw?.lokasi_tugas === 'string' && raw.lokasi_tugas.trim()
+              ? raw.lokasi_tugas.trim().slice(0, 120)
+              : cleanJenis === 'pustu_polindes'
+                ? cleanUnit
+                : 'UPT Puskesmas Kebonagung';
+          let cleanLokasiLat: number | null = null;
+          let cleanLokasiLng: number | null = null;
+          let cleanLokasiRadius: number | null = null;
+
+          if (cleanJenis === 'pustu_polindes') {
+            const latRaw = raw?.lokasi_lat;
+            const lngRaw = raw?.lokasi_lng;
+            const parsedLat = latRaw !== null && latRaw !== undefined && latRaw !== '' ? Number(latRaw) : NaN;
+            const parsedLng = lngRaw !== null && lngRaw !== undefined && lngRaw !== '' ? Number(lngRaw) : NaN;
+            if (
+              !Number.isFinite(parsedLat) ||
+              !Number.isFinite(parsedLng) ||
+              parsedLat < -90 ||
+              parsedLat > 90 ||
+              parsedLng < -180 ||
+              parsedLng > 180
+            ) {
+              failed.push({
+                rowNumber: rowNum,
+                nip_nik: cleanNip,
+                error: 'Pustu/Polindes wajib memiliki koordinat Latitude & Longitude valid.',
+              });
+              return;
+            }
+            cleanLokasiLat = parsedLat;
+            cleanLokasiLng = parsedLng;
+            const radRaw = raw?.lokasi_radius_m;
+            cleanLokasiRadius =
+              radRaw !== null && radRaw !== undefined && radRaw !== '' && Number.isFinite(Number(radRaw))
+                ? Math.max(25, Math.min(10000, Math.round(Number(radRaw))))
+                : 150;
+          } else {
+            cleanLokasiTugas = 'UPT Puskesmas Kebonagung';
+          }
+
+          const existing = findByNip.get(cleanNip) as UserRow | undefined;
+          if (existing) {
+            if (importMode === 'skip_existing') {
+              skipped++;
+              return;
+            }
+            const nextRole =
+              existing.id === req.currentUser!.id ? existing.role : cleanRole;
+            updateStmt.run(
+              cleanName,
+              cleanJabatan,
+              cleanUnit,
+              cleanStatus,
+              nextRole,
+              cleanJenis,
+              cleanLokasiTugas,
+              cleanLokasiLat,
+              cleanLokasiLng,
+              cleanLokasiRadius,
+              existing.id
+            );
+            if (rawPass !== '') {
+              updatePassStmt.run(hashPassword(rawPass), existing.id);
+            }
+            updated++;
+          } else {
+            const finalPass = rawPass === '' ? 'pkmkba1234' : rawPass;
+            insertStmt.run(
+              cleanNip,
+              cleanName,
+              cleanJabatan,
+              cleanUnit,
+              cleanStatus,
+              cleanRole,
+              cleanJenis,
+              cleanLokasiTugas,
+              cleanLokasiLat,
+              cleanLokasiLng,
+              cleanLokasiRadius,
+              hashPassword(finalPass),
+              createdAt
+            );
+            inserted++;
+          }
+        });
+      });
+
+      bulkTx();
+
+      res.json({
+        ok: true,
+        inserted,
+        updated,
+        skipped,
+        failed,
+        message: `Impor selesai: ${inserted} pegawai baru, ${updated} diperbarui, ${skipped} dilewati, ${failed.length} gagal.`,
+      });
     }
   );
 
@@ -1494,8 +1932,20 @@ async function startServer() {
         return;
       }
 
-      const { name, jabatan, unit_poli, status_pegawai, role, is_active, new_password } =
-        req.body || {};
+      const {
+        name,
+        jabatan,
+        unit_poli,
+        status_pegawai,
+        role,
+        is_active,
+        new_password,
+        jenis_karyawan,
+        lokasi_tugas,
+        lokasi_lat,
+        lokasi_lng,
+        lokasi_radius_m,
+      } = req.body || {};
 
       if (new_password !== undefined && new_password !== '') {
         if (typeof new_password !== 'string' || new_password.length < 6) {
@@ -1520,9 +1970,55 @@ async function startServer() {
         return;
       }
 
+      const nextJenis: EmployeeCategory =
+        jenis_karyawan !== undefined
+          ? normalizeEmployeeCategory(jenis_karyawan)
+          : normalizeEmployeeCategory(target.jenis_karyawan);
+
+      let nextLokasiTugas =
+        typeof lokasi_tugas === 'string' && lokasi_tugas.trim()
+          ? lokasi_tugas.trim().slice(0, 120)
+          : target.lokasi_tugas || 'UPT Puskesmas Kebonagung';
+      let nextLokasiLat: number | null = target.lokasi_lat ?? null;
+      let nextLokasiLng: number | null = target.lokasi_lng ?? null;
+      let nextLokasiRadius: number | null = target.lokasi_radius_m ?? null;
+
+      if (nextJenis === 'pustu_polindes') {
+        const rawLat = lokasi_lat !== undefined ? lokasi_lat : nextLokasiLat;
+        const rawLng = lokasi_lng !== undefined ? lokasi_lng : nextLokasiLng;
+        const parsedLat = rawLat !== null && rawLat !== '' ? Number(rawLat) : NaN;
+        const parsedLng = rawLng !== null && rawLng !== '' ? Number(rawLng) : NaN;
+        if (
+          !Number.isFinite(parsedLat) ||
+          !Number.isFinite(parsedLng) ||
+          parsedLat < -90 ||
+          parsedLat > 90 ||
+          parsedLng < -180 ||
+          parsedLng > 180
+        ) {
+          res.status(400).json({
+            error: 'Pegawai Pustu / Polindes wajib memiliki koordinat Latitude dan Longitude gedung desa yang valid.',
+          });
+          return;
+        }
+        nextLokasiLat = parsedLat;
+        nextLokasiLng = parsedLng;
+        const rawRad = lokasi_radius_m !== undefined ? lokasi_radius_m : nextLokasiRadius;
+        nextLokasiRadius =
+          rawRad !== null && rawRad !== '' && Number.isFinite(Number(rawRad))
+            ? Math.max(25, Math.min(10000, Math.round(Number(rawRad))))
+            : 150;
+      } else if (jenis_karyawan !== undefined) {
+        nextLokasiTugas = 'UPT Puskesmas Kebonagung';
+        nextLokasiLat = null;
+        nextLokasiLng = null;
+        nextLokasiRadius = null;
+      }
+
       db.prepare(
         `UPDATE users
-         SET name = ?, jabatan = ?, unit_poli = ?, status_pegawai = ?, role = ?, is_active = ?
+         SET name = ?, jabatan = ?, unit_poli = ?, status_pegawai = ?, role = ?, is_active = ?,
+             jenis_karyawan = ?, lokasi_tugas = ?, lokasi_lat = ?, lokasi_lng = ?, lokasi_radius_m = ?
          WHERE id = ?`
       ).run(
         typeof name === 'string' && name.trim() ? name.trim() : target.name,
@@ -1535,6 +2031,11 @@ async function startServer() {
           : target.status_pegawai,
         nextRole,
         nextActive,
+        nextJenis,
+        nextLokasiTugas,
+        nextLokasiLat,
+        nextLokasiLng,
+        nextLokasiRadius,
         id
       );
 

@@ -26,6 +26,19 @@ const CATEGORY_NAMES: Record<ActivityCategory, string> = {
   lainnya: 'Kegiatan Lainnya',
 };
 
+const EMP_CATEGORY_NAMES: Record<string, string> = {
+  induk: 'Puskesmas Induk',
+  pustu_polindes: 'Pustu / Polindes',
+  rawat_inap: 'Rawat Inap (3 Shift)',
+};
+
+const SHIFT_NAMES: Record<string, string> = {
+  reguler: 'Reguler',
+  pagi: 'Shift Pagi',
+  sore: 'Shift Sore',
+  malam: 'Shift Malam',
+};
+
 export async function generateMonthlyExcelBuffer(
   year: number,
   month: number,
@@ -45,22 +58,22 @@ export async function generateMonthlyExcelBuffer(
     views: [{ state: 'frozen', ySplit: 6 }],
   });
 
-  ws1.mergeCells('A1:T1');
+  ws1.mergeCells('A1:V1');
   ws1.getCell('A1').value = 'PEMERINTAH KABUPATEN PACITAN - DINAS KESEHATAN';
   ws1.getCell('A1').font = { bold: true, size: 12 };
   ws1.getCell('A1').alignment = { horizontal: 'center' };
 
-  ws1.mergeCells('A2:T2');
+  ws1.mergeCells('A2:V2');
   ws1.getCell('A2').value = settings.puskesmas_name.toUpperCase();
   ws1.getCell('A2').font = { bold: true, size: 14, color: { argb: 'FF065F46' } };
   ws1.getCell('A2').alignment = { horizontal: 'center' };
 
-  ws1.mergeCells('A3:T3');
+  ws1.mergeCells('A3:V3');
   ws1.getCell('A3').value = `REKAPITULASI ABSENSI BULANAN PEGAWAI — PERIODE ${monthLabel.toUpperCase()}`;
   ws1.getCell('A3').font = { bold: true, size: 11 };
   ws1.getCell('A3').alignment = { horizontal: 'center' };
 
-  ws1.mergeCells('A4:T4');
+  ws1.mergeCells('A4:V4');
   ws1.getCell('A4').value = `${settings.puskesmas_address} | Hari Kerja Berjalan: ${recap.working_days_elapsed} hari (Total Bulan: ${recap.total_working_days_in_month} hari)`;
   ws1.getCell('A4').font = { size: 9, italic: true, color: { argb: 'FF475569' } };
   ws1.getCell('A4').alignment = { horizontal: 'center' };
@@ -71,6 +84,8 @@ export async function generateMonthlyExcelBuffer(
     'Nama Pegawai',
     'Jabatan',
     'Unit / Poli',
+    'Jenis Karyawan',
+    'Lokasi Tugas / Gedung',
     'Status',
     'Hadir Harian',
     'Tepat Waktu',
@@ -114,6 +129,8 @@ export async function generateMonthlyExcelBuffer(
       emp.name,
       emp.jabatan,
       emp.unit_poli,
+      EMP_CATEGORY_NAMES[emp.jenis_karyawan] || emp.jenis_karyawan,
+      emp.lokasi_tugas,
       emp.status_pegawai,
       emp.hadir_harian,
       emp.tepat_waktu,
@@ -134,7 +151,7 @@ export async function generateMonthlyExcelBuffer(
     row.eachCell((cell, colNumber) => {
       cell.font = { size: 10 };
       cell.alignment = {
-        horizontal: colNumber >= 7 || colNumber === 1 ? 'center' : 'left',
+        horizontal: colNumber >= 9 || colNumber === 1 ? 'center' : 'left',
         vertical: 'middle',
       };
       cell.border = {
@@ -146,7 +163,7 @@ export async function generateMonthlyExcelBuffer(
     });
   });
 
-  const colWidths1 = [5, 22, 28, 24, 18, 10, 12, 12, 10, 11, 11, 14, 8, 8, 8, 12, 11, 8, 10, 14];
+  const colWidths1 = [5, 22, 28, 24, 18, 20, 26, 10, 12, 12, 10, 11, 11, 14, 8, 8, 8, 12, 11, 8, 10, 14];
   colWidths1.forEach((w, i) => {
     ws1.getColumn(i + 1).width = w;
   });
@@ -155,7 +172,7 @@ export async function generateMonthlyExcelBuffer(
   const ws2 = workbook.addWorksheet('Log Harian GPS', {
     views: [{ state: 'frozen', ySplit: 2 }],
   });
-  ws2.mergeCells('A1:K1');
+  ws2.mergeCells('A1:L1');
   ws2.getCell('A1').value = `LOG ABSENSI HARIAN GPS — ${settings.puskesmas_name.toUpperCase()} (${monthLabel})`;
   ws2.getCell('A1').font = { bold: true, size: 12, color: { argb: 'FF065F46' } };
 
@@ -165,6 +182,7 @@ export async function generateMonthlyExcelBuffer(
     'NIP / NIK',
     'Nama Pegawai',
     'Unit / Poli',
+    'Shift',
     'Jam Masuk',
     'Jam Pulang',
     'Status',
@@ -203,11 +221,13 @@ export async function generateMonthlyExcelBuffer(
   ) as Array<Record<string, unknown>>;
 
   for (const r of dailyRows) {
+    const sh = String(r.shift_type || 'reguler');
     ws2.addRow([
       r.attendance_date,
       r.nip_nik,
       r.name,
       r.unit_poli,
+      SHIFT_NAMES[sh] || sh,
       r.check_in_time || '-',
       r.check_out_time || '-',
       r.check_in_status,
@@ -219,7 +239,7 @@ export async function generateMonthlyExcelBuffer(
       r.check_in_note || '-',
     ]);
   }
-  [14, 22, 26, 18, 12, 12, 14, 14, 22, 22, 30].forEach((w, i) => {
+  [14, 22, 26, 18, 13, 12, 12, 14, 14, 22, 22, 30].forEach((w, i) => {
     ws2.getColumn(i + 1).width = w;
   });
 
@@ -295,3 +315,151 @@ export async function generateMonthlyExcelBuffer(
   const arrayBuffer = await workbook.xlsx.writeBuffer();
   return Buffer.from(arrayBuffer);
 }
+
+export async function generateEmployeeTemplateBuffer(withExistingData = false): Promise<Buffer> {
+  const settings = getSettings();
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = settings.puskesmas_name;
+  workbook.created = new Date();
+
+  const ws1 = workbook.addWorksheet('Data Pegawai', {
+    views: [{ state: 'frozen', ySplit: 1 }],
+  });
+
+  const headers = [
+    'nip_nik',
+    'name',
+    'jabatan',
+    'unit_poli',
+    'status_pegawai',
+    'role',
+    'jenis_karyawan',
+    'lokasi_tugas',
+    'lokasi_lat',
+    'lokasi_lng',
+    'lokasi_radius_m',
+    'password',
+  ];
+
+  const headerRow = ws1.addRow(headers);
+  headerRow.height = 26;
+  headerRow.eachCell((cell) => {
+    cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF065F46' } };
+    cell.alignment = { horizontal: 'center', vertical: 'middle' };
+  });
+
+  const sampleRows: Array<Array<string | number>> = [
+    [
+      '198805122015032001',
+      'Contoh Pegawai Induk, S.Kep.Ns',
+      'Perawat Pertama',
+      'Poli Umum',
+      'PNS',
+      'pegawai',
+      'induk',
+      settings.puskesmas_name,
+      '',
+      '',
+      '',
+      '',
+    ],
+    [
+      '199307212019032004',
+      'Contoh Bidan Pustu Desa, A.Md.Keb',
+      'Bidan Desa',
+      'Pustu Desa Ploso',
+      'PPPK',
+      'pegawai',
+      'pustu_polindes',
+      'Pustu Desa Ploso',
+      -8.2215,
+      111.161,
+      150,
+      '',
+    ],
+    [
+      '3501054408980002',
+      'Contoh Perawat Rawat Inap, S.Kep',
+      'Perawat Jaga Shift',
+      'Rawat Inap / UGD',
+      'BLUD',
+      'pegawai',
+      'rawat_inap',
+      settings.puskesmas_name,
+      '',
+      '',
+      '',
+      '',
+    ],
+  ];
+
+  let dataRows: Array<Array<string | number>> = sampleRows;
+  if (withExistingData) {
+    const users = db
+      .prepare('SELECT * FROM users ORDER BY role ASC, name ASC')
+      .all() as Array<Record<string, unknown>>;
+    if (users.length > 0) {
+      dataRows = users.map((u) => [
+        String(u.nip_nik || ''),
+        String(u.name || ''),
+        String(u.jabatan || ''),
+        String(u.unit_poli || ''),
+        String(u.status_pegawai || 'PNS'),
+        String(u.role || 'pegawai'),
+        String(u.jenis_karyawan || 'induk'),
+        String(u.lokasi_tugas || settings.puskesmas_name),
+        u.lokasi_lat !== null && u.lokasi_lat !== undefined ? Number(u.lokasi_lat) : '',
+        u.lokasi_lng !== null && u.lokasi_lng !== undefined ? Number(u.lokasi_lng) : '',
+        u.lokasi_radius_m !== null && u.lokasi_radius_m !== undefined
+          ? Number(u.lokasi_radius_m)
+          : '',
+        '',
+      ]);
+    }
+  }
+
+  for (const rowValues of dataRows) {
+    const r = ws1.addRow(rowValues);
+    r.getCell(1).numFmt = '@';
+  }
+
+  [22, 32, 24, 22, 16, 12, 18, 28, 14, 14, 16, 18].forEach((w, i) => {
+    const col = ws1.getColumn(i + 1);
+    col.width = w;
+    if (i === 0) col.numFmt = '@';
+  });
+
+  // Sheet 2: Petunjuk Pengisian
+  const ws2 = workbook.addWorksheet('Petunjuk Pengisian');
+  const guideHeader = ws2.addRow(['Nama Kolom', 'Wajib?', 'Aturan & Nilai yang Diperbolehkan']);
+  guideHeader.eachCell((cell) => {
+    cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+  });
+
+  const guideRows = [
+    ['nip_nik', 'Wajib', 'NIP 18 digit atau NIK 16 digit (min 5 karakter). Simpan sebagai teks agar angka tidak berubah.'],
+    ['name', 'Wajib', 'Nama lengkap dan gelar pegawai (minimal 3 karakter).'],
+    ['jabatan', 'Wajib', 'Jabatan pegawai, contoh: Dokter Umum, Bidan Desa, Perawat Pelaksana.'],
+    ['unit_poli', 'Wajib', 'Unit kerja / Poli / Pustu / Polindes pegawai.'],
+    ['status_pegawai', 'Opsional', 'Isi salah satu: PNS, PPPK, BLUD, atau Honorer (default: PNS).'],
+    ['role', 'Opsional', 'Isi pegawai atau admin (default: pegawai).'],
+    ['jenis_karyawan', 'Wajib', 'Isi: induk (Puskesmas Induk), pustu_polindes (Gedung Desa), atau rawat_inap (3 Shift).'],
+    ['lokasi_tugas', 'Opsional/Desa', 'Nama gedung Pustu/Polindes desa jika jenis_karyawan = pustu_polindes.'],
+    ['lokasi_lat', 'Wajib jika Pustu', 'Koordinat Latitude gedung Pustu/Polindes (contoh: -8.2215). Kosongkan untuk induk/rawat_inap.'],
+    ['lokasi_lng', 'Wajib jika Pustu', 'Koordinat Longitude gedung Pustu/Polindes (contoh: 111.1610). Kosongkan untuk induk/rawat_inap.'],
+    ['lokasi_radius_m', 'Opsional', 'Batas radius GPS Pustu/Polindes dalam meter (25–10000, default 150).'],
+    ['password', 'Opsional', 'Kosongkan untuk memakai password default pkmkba1234 (pegawai baru) atau mempertahankan password lama.'],
+  ];
+  for (const gr of guideRows) {
+    ws2.addRow(gr);
+  }
+  [20, 18, 80].forEach((w, i) => {
+    ws2.getColumn(i + 1).width = w;
+  });
+
+  const arrayBuffer = await workbook.xlsx.writeBuffer();
+  return Buffer.from(arrayBuffer);
+}
+

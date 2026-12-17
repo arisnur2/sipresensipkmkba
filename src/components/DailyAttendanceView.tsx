@@ -15,11 +15,14 @@ import {
   haversineMeters,
   type GpsPosition,
 } from '../api';
-import type {
-  DailyAttendance,
-  PuskesmasSettings,
-  SafeUser,
-  ServerClock,
+import {
+  EMPLOYEE_CATEGORY_LABELS,
+  SHIFT_LABELS,
+  type DailyAttendance,
+  type PuskesmasSettings,
+  type SafeUser,
+  type ServerClock,
+  type ShiftType,
 } from '../types';
 
 interface DailyAttendanceViewProps {
@@ -34,6 +37,13 @@ function getGreetingWib(hmStr?: string): string {
   if (hour < 15) return 'Selamat Siang';
   if (hour < 18) return 'Selamat Sore';
   return 'Selamat Malam';
+}
+
+function inferDefaultShift(hmStr?: string): 'pagi' | 'sore' | 'malam' {
+  const hour = hmStr ? Number(hmStr.slice(0, 2)) : new Date().getHours();
+  if (hour >= 5 && hour < 12) return 'pagi';
+  if (hour >= 12 && hour < 19) return 'sore';
+  return 'malam';
 }
 
 export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
@@ -53,6 +63,10 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
   const [gpsLoading, setGpsLoading] = useState(false);
 
   const [mode, setMode] = useState<'Hadir' | 'Tugas Luar' | 'Izin' | 'Sakit'>('Hadir');
+  const [selectedShift, setSelectedShift] = useState<'pagi' | 'sore' | 'malam'>(() =>
+    inferDefaultShift()
+  );
+  const [shiftManuallyPicked, setShiftManuallyPicked] = useState(false);
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{
@@ -71,6 +85,9 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
       setToday(data.today);
       setRecent(data.recent);
       setServerNow(data.serverNow);
+      if (!shiftManuallyPicked && data.serverNow?.hmStr) {
+        setSelectedShift(inferDefaultShift(data.serverNow.hmStr));
+      }
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -79,7 +96,7 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [shiftManuallyPicked]);
 
   const refreshGps = useCallback(async () => {
     setGpsLoading(true);
@@ -117,24 +134,70 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
     return () => clearInterval(t);
   }, []);
 
+  const isPustu = user.jenis_karyawan === 'pustu_polindes';
+  const isRawatInap = user.jenis_karyawan === 'rawat_inap';
+  const missingPustuCoords =
+    isPustu &&
+    (user.lokasi_lat === null ||
+      user.lokasi_lng === null ||
+      !Number.isFinite(user.lokasi_lat) ||
+      !Number.isFinite(user.lokasi_lng));
+
+  const targetLat =
+    isPustu && user.lokasi_lat !== null ? user.lokasi_lat : settings.lat;
+  const targetLng =
+    isPustu && user.lokasi_lng !== null ? user.lokasi_lng : settings.lng;
+  const targetRadius =
+    isPustu && user.lokasi_radius_m ? user.lokasi_radius_m : settings.radius_meters;
+  const targetLocationName = isPustu
+    ? user.lokasi_tugas || 'Pustu / Polindes Desa'
+    : settings.puskesmas_name;
+
+  const activeShiftType: ShiftType = isRawatInap ? selectedShift : 'reguler';
+  const activeSchedule =
+    !isRawatInap
+      ? {
+          start: settings.checkin_start,
+          deadline: settings.checkin_deadline,
+          end: settings.checkout_start,
+          label: 'Reguler',
+        }
+      : selectedShift === 'pagi'
+        ? {
+            start: settings.shift_pagi_start,
+            deadline: settings.shift_pagi_deadline,
+            end: settings.shift_pagi_end,
+            label: 'Shift Pagi',
+          }
+        : selectedShift === 'sore'
+          ? {
+              start: settings.shift_sore_start,
+              deadline: settings.shift_sore_deadline,
+              end: settings.shift_sore_end,
+              label: 'Shift Sore',
+            }
+          : {
+              start: settings.shift_malam_start,
+              deadline: settings.shift_malam_deadline,
+              end: `${settings.shift_malam_end} (+1h)`,
+              label: 'Shift Malam',
+            };
+
   const distanceM =
-    gps !== null
-      ? haversineMeters(gps.lat, gps.lng, settings.lat, settings.lng)
+    gps !== null && !missingPustuCoords
+      ? haversineMeters(gps.lat, gps.lng, targetLat, targetLng)
       : null;
   const withinRadius =
-    distanceM !== null && distanceM <= settings.radius_meters;
+    !missingPustuCoords && distanceM !== null && distanceM <= targetRadius;
 
   // Compute directional marker position inside 140x140 SVG radar
   const getRadarMarker = () => {
-    if (!gps || distanceM === null) return null;
-    const dLat = gps.lat - settings.lat;
-    const dLng = gps.lng - settings.lng;
+    if (!gps || distanceM === null || missingPustuCoords) return null;
+    const dLat = gps.lat - targetLat;
+    const dLng = gps.lng - targetLng;
     const angle = Math.atan2(-dLat, dLng); // SVG y points down
     const maxVisualR = 54;
-    const norm = Math.min(
-      1.15,
-      distanceM / Math.max(1, settings.radius_meters)
-    );
+    const norm = Math.min(1.15, distanceM / Math.max(1, targetRadius));
     const r = Math.max(6, norm * 42);
     return {
       cx: 70 + Math.cos(angle) * Math.min(maxVisualR, r),
@@ -146,6 +209,13 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
   const handleCheckIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
+    if (mode === 'Hadir' && missingPustuCoords) {
+      setFeedback({
+        type: 'error',
+        text: 'Titik GPS Pustu/Polindes desa Anda belum diatur oleh Admin. Hubungi Admin atau gunakan mode Tugas Luar.',
+      });
+      return;
+    }
     setSubmitting(true);
     try {
       let currentGps = gps;
@@ -163,6 +233,7 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
             lng: currentGps?.lng ?? null,
             accuracy: currentGps?.accuracy ?? null,
             status_mode: mode,
+            shift_type: activeShiftType,
             note: note.trim(),
           }),
         }
@@ -171,7 +242,7 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
       setNote('');
       setFeedback({
         type: 'success',
-        text: `Absen masuk tercatat pada ${res.record.check_in_time} WIB (${res.record.check_in_status}).`,
+        text: `Absen masuk ${SHIFT_LABELS[res.record.shift_type]} tercatat pada ${res.record.check_in_time} WIB (${res.record.check_in_status}).`,
       });
       await loadToday();
       onAttendanceUpdated();
@@ -250,7 +321,8 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
         <div className="relative z-10 p-6 sm:p-7 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-1.5">
             <p className="text-xs font-semibold text-emerald-300">
-              {greeting} · {settings.puskesmas_name}
+              {greeting} · {EMPLOYEE_CATEGORY_LABELS[user.jenis_karyawan]} ·{' '}
+              {targetLocationName}
             </p>
             <h2 className="text-2xl font-bold text-white tracking-tight">
               {user.name}
@@ -264,13 +336,17 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
           <div className="flex flex-wrap items-center gap-6 md:text-right">
             <div>
               <p className="text-[11px] font-medium text-slate-300">
-                Jam Kerja Efektif
+                {isRawatInap
+                  ? `${activeSchedule.label} (Rawat Inap)`
+                  : 'Jam Kerja Efektif'}
               </p>
               <p className="text-sm font-semibold font-mono tabular-nums text-white mt-0.5">
-                {settings.checkin_start} – {settings.checkout_start} WIB
+                {activeSchedule.start} – {activeSchedule.end} WIB
               </p>
               <p className="text-[11px] text-emerald-300 mt-0.5">
-                Batas masuk {settings.checkin_deadline} WIB
+                {isRawatInap
+                  ? `Pagi ${settings.shift_pagi_start} · Sore ${settings.shift_sore_start} · Malam ${settings.shift_malam_start}`
+                  : `Batas masuk ${settings.checkin_deadline} WIB`}
               </p>
             </div>
             <div className="pl-0 md:pl-6 md:border-l md:border-white/15">
@@ -298,11 +374,11 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
                 Presensi Harian Pegawai
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Catat kehadiran masuk, pulang, tugas luar lapangan, atau izin harian.
+                Titik GPS: <strong className="text-slate-700">{targetLocationName}</strong>
               </p>
             </div>
             <span className="text-xs font-mono tabular-nums font-semibold text-slate-600">
-              Radius {settings.radius_meters} m
+              Radius {targetRadius} m
             </span>
           </div>
 
@@ -312,6 +388,14 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
             </div>
           ) : today ? (
             <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2">
+                <span className="font-semibold text-slate-700">
+                  {SHIFT_LABELS[today.shift_type]} ·{' '}
+                  {formatDateId(today.attendance_date)}
+                </span>
+                <span className="text-slate-500">{targetLocationName}</span>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
                   <p className="text-xs text-slate-500">Jam Masuk</p>
@@ -335,8 +419,14 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
                   </p>
                   <p className="text-xs text-slate-500">
                     {today.check_out_time
-                      ? `Jarak ${today.check_out_distance_m ?? '-'} m dari Puskesmas`
-                      : `Jadwal pulang mulai ${settings.checkout_start} WIB`}
+                      ? `Jarak ${today.check_out_distance_m ?? '-'} m dari ${targetLocationName}`
+                      : today.shift_type === 'pagi'
+                        ? `Jadwal pulang mulai ${settings.shift_pagi_end} WIB`
+                        : today.shift_type === 'sore'
+                          ? `Jadwal pulang mulai ${settings.shift_sore_end} WIB`
+                          : today.shift_type === 'malam'
+                            ? `Jadwal pulang mulai ${settings.shift_malam_end} WIB (esok hari)`
+                            : `Jadwal pulang mulai ${settings.checkout_start} WIB`}
                   </p>
                 </div>
               </div>
@@ -395,6 +485,56 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
             </div>
           ) : (
             <form onSubmit={handleCheckIn} className="space-y-4">
+              {isRawatInap && (
+                <div>
+                  <p className="text-xs font-semibold text-slate-700 mb-2">
+                    Pilih Shift Tugas Rawat Inap
+                  </p>
+                  <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl">
+                    {(
+                      [
+                        {
+                          id: 'pagi',
+                          label: 'Shift Pagi',
+                          hours: `${settings.shift_pagi_start}–${settings.shift_pagi_end}`,
+                        },
+                        {
+                          id: 'sore',
+                          label: 'Shift Sore',
+                          hours: `${settings.shift_sore_start}–${settings.shift_sore_end}`,
+                        },
+                        {
+                          id: 'malam',
+                          label: 'Shift Malam',
+                          hours: `${settings.shift_malam_start}–${settings.shift_malam_end}`,
+                        },
+                      ] as const
+                    ).map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedShift(s.id);
+                          setShiftManuallyPicked(true);
+                        }}
+                        className={`py-1.5 px-2 rounded-lg text-center transition-colors cursor-pointer ${
+                          selectedShift === s.id
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <div className="text-xs font-semibold whitespace-nowrap">
+                          {s.label}
+                        </div>
+                        <div className="text-[10px] font-mono tabular-nums text-slate-500">
+                          {s.hours}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div>
                 <p className="text-xs font-semibold text-slate-700 mb-2">
                   Pilih Jenis Kehadiran Hari Ini
@@ -449,7 +589,7 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
                   <Clock className="w-3.5 h-3.5" />
                   Batas Tepat Waktu:{' '}
                   <strong className="font-mono tabular-nums text-slate-800">
-                    {settings.checkin_deadline} WIB
+                    {activeSchedule.deadline} WIB
                   </strong>
                 </span>
                 <span className="font-mono tabular-nums">
@@ -459,7 +599,11 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
 
               <button
                 type="submit"
-                disabled={submitting || (mode === 'Hadir' && gps !== null && !withinRadius)}
+                disabled={
+                  submitting ||
+                  (mode === 'Hadir' &&
+                    (missingPustuCoords || (gps !== null && !withinRadius)))
+                }
                 className="w-full h-11 px-5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-55 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer shadow-xs"
               >
                 <LogIn className="w-4 h-4" />
@@ -467,14 +611,20 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
                   {submitting
                     ? 'Memverifikasi & Menyimpan...'
                     : mode === 'Hadir'
-                      ? 'Catat Absen Masuk (GPS)'
+                      ? `Catat Absen Masuk${isRawatInap ? ` (${activeSchedule.label})` : ''} (GPS)`
                       : `Kirim Presensi ${mode}`}
                 </span>
               </button>
 
-              {mode === 'Hadir' && gps !== null && !withinRadius && (
+              {mode === 'Hadir' && missingPustuCoords && (
+                <p className="text-xs text-red-700 font-medium">
+                  Koordinat GPS {targetLocationName} belum ditetapkan Admin. Hubungi Admin Kepegawaian untuk mengatur lokasi Pustu/Polindes desa Anda.
+                </p>
+              )}
+
+              {mode === 'Hadir' && !missingPustuCoords && gps !== null && !withinRadius && (
                 <p className="text-xs text-amber-700 font-medium">
-                  Posisi GPS Anda saat ini berjarak {distanceM} m dari titik Puskesmas Kebonagung (batas {settings.radius_meters} m). Muat ulang GPS atau pilih mode "Tugas Luar".
+                  Posisi GPS Anda saat ini berjarak {distanceM} m dari {targetLocationName} (batas {targetRadius} m). Muat ulang GPS atau pilih mode &quot;Tugas Luar&quot;.
                 </p>
               )}
             </form>
@@ -501,7 +651,7 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
                 Radar Lokasi GPS
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Geofence {settings.puskesmas_name}
+                Geofence {targetLocationName}
               </p>
             </div>
             <button
@@ -544,7 +694,7 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
                   stroke="#059669"
                   strokeWidth="1"
                 />
-                {/* Center Puskesmas anchor */}
+                {/* Center facility anchor */}
                 <circle cx="70" cy="70" r="5" fill="#065F46" />
                 {/* Bearing line + employee coordinate marker */}
                 {radarPoint && (
@@ -578,7 +728,7 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
               </p>
               <p
                 className={`text-xs font-semibold ${
-                  gpsError
+                  missingPustuCoords || gpsError
                     ? 'text-red-700'
                     : gps === null
                       ? 'text-slate-500'
@@ -587,13 +737,15 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
                         : 'text-amber-700'
                 }`}
               >
-                {gpsError
-                  ? 'Sinyal GPS belum tersedia'
-                  : gps === null
-                    ? 'Mengambil posisi perangkat...'
-                    : withinRadius
-                      ? `Dalam Zona Absen (≤ ${settings.radius_meters} m)`
-                      : `Di Luar Zona (> ${settings.radius_meters} m)`}
+                {missingPustuCoords
+                  ? 'Titik lokasi Pustu/Polindes belum diatur'
+                  : gpsError
+                    ? 'Sinyal GPS belum tersedia'
+                    : gps === null
+                      ? 'Mengambil posisi perangkat...'
+                      : withinRadius
+                        ? `Dalam Zona Absen (≤ ${targetRadius} m)`
+                        : `Di Luar Zona (> ${targetRadius} m)`}
               </p>
             </div>
           </div>
@@ -602,10 +754,12 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
             <div className="flex items-center justify-between gap-2">
               <span className="text-slate-500 inline-flex items-center gap-1.5">
                 <MapPin className="w-3.5 h-3.5" />
-                Titik Puskesmas
+                {isPustu ? 'Titik Pustu / Polindes' : 'Titik Puskesmas'}
               </span>
               <span className="font-mono tabular-nums text-slate-800">
-                {settings.lat.toFixed(5)}, {settings.lng.toFixed(5)}
+                {missingPustuCoords
+                  ? 'Belum diatur Admin'
+                  : `${targetLat.toFixed(5)}, ${targetLng.toFixed(5)}`}
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">
@@ -651,6 +805,7 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                   <th className="py-3 px-4">Tanggal</th>
+                  <th className="py-3 px-4">Shift</th>
                   <th className="py-3 px-4">Masuk</th>
                   <th className="py-3 px-4">Pulang</th>
                   <th className="py-3 px-4 text-right">Jarak GPS</th>
@@ -663,6 +818,9 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
                   <tr key={row.id} className="hover:bg-slate-50/80">
                     <td className="py-2.5 px-4 font-medium text-slate-900 whitespace-nowrap">
                       {formatDateId(row.attendance_date)}
+                    </td>
+                    <td className="py-2.5 px-4 text-xs font-medium text-slate-600 whitespace-nowrap">
+                      {SHIFT_LABELS[row.shift_type] || 'Reguler'}
                     </td>
                     <td className="py-2.5 px-4 font-mono tabular-nums text-slate-800">
                       {row.check_in_time || '-'}

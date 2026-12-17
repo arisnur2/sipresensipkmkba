@@ -36,6 +36,10 @@ export interface WorkerEnv {
 
 export type UserRole = 'admin' | 'pegawai';
 
+export type EmployeeCategory = 'induk' | 'pustu_polindes' | 'rawat_inap';
+
+export type ShiftType = 'reguler' | 'pagi' | 'sore' | 'malam';
+
 export type ActivityCategory =
   | 'apel'
   | 'rapat'
@@ -60,6 +64,11 @@ export interface UserRow {
   unit_poli: string;
   status_pegawai: string;
   role: UserRole;
+  jenis_karyawan: EmployeeCategory;
+  lokasi_tugas: string;
+  lokasi_lat: number | null;
+  lokasi_lng: number | null;
+  lokasi_radius_m: number | null;
   password_hash: string | null;
   is_active: number;
   created_at: string;
@@ -73,6 +82,11 @@ export interface SafeUser {
   unit_poli: string;
   status_pegawai: string;
   role: UserRole;
+  jenis_karyawan: EmployeeCategory;
+  lokasi_tugas: string;
+  lokasi_lat: number | null;
+  lokasi_lng: number | null;
+  lokasi_radius_m: number | null;
   has_password: boolean;
   is_active: boolean;
   created_at: string;
@@ -87,6 +101,15 @@ export interface PuskesmasSettings {
   checkin_start: string;
   checkin_deadline: string;
   checkout_start: string;
+  shift_pagi_start: string;
+  shift_pagi_deadline: string;
+  shift_pagi_end: string;
+  shift_sore_start: string;
+  shift_sore_deadline: string;
+  shift_sore_end: string;
+  shift_malam_start: string;
+  shift_malam_deadline: string;
+  shift_malam_end: string;
   reminder_minutes: number;
   workdays: number[];
 }
@@ -113,6 +136,7 @@ export interface DailyAttendanceRow {
   id: number;
   user_id: number;
   attendance_date: string;
+  shift_type: ShiftType;
   check_in_time: string | null;
   check_in_lat: number | null;
   check_in_lng: number | null;
@@ -150,6 +174,8 @@ export interface EmployeeMonthlyRecap {
   unit_poli: string;
   status_pegawai: string;
   role: UserRole;
+  jenis_karyawan: EmployeeCategory;
+  lokasi_tugas: string;
   hari_kerja: number;
   hadir_harian: number;
   tepat_waktu: number;

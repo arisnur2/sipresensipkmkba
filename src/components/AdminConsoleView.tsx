@@ -1,17 +1,33 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarPlus,
   Compass,
+  Download,
+  FileSpreadsheet,
   KeyRound,
+  MapPin,
   Pencil,
   Plus,
   Trash2,
+  Upload,
   UserPlus,
 } from 'lucide-react';
-import { apiFetch, formatDateId, getBrowserGps } from '../api';
+import {
+  apiFetch,
+  downloadEmployeeTemplateExcel,
+  formatDateId,
+  getBrowserGps,
+} from '../api';
+import {
+  parseEmployeeUploadFile,
+  type ParsedEmployeeFile,
+} from '../utils/employeeImport';
 import {
   CATEGORY_META,
+  EMPLOYEE_CATEGORY_LABELS,
+  SHIFT_LABELS,
   type ActivityCategory,
+  type EmployeeCategory,
   type PuskesmasSettings,
   type SafeUser,
   type ScheduleItem,
@@ -143,12 +159,37 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   const [newUnit, setNewUnit] = useState('Poli Umum');
   const [newStatusPeg, setNewStatusPeg] = useState('PNS');
   const [newRole, setNewRole] = useState<'pegawai' | 'admin'>('pegawai');
+  const [newJenis, setNewJenis] = useState<EmployeeCategory>('induk');
+  const [newLokasiTugas, setNewLokasiTugas] = useState('');
+  const [newLokasiLat, setNewLokasiLat] = useState('');
+  const [newLokasiLng, setNewLokasiLng] = useState('');
+  const [newLokasiRadius, setNewLokasiRadius] = useState('100');
   const [newPassword, setNewPassword] = useState('');
   const [userMsg, setUserMsg] = useState<string | null>(null);
 
   // Reset password inline target
   const [resetTarget, setResetTarget] = useState<SafeUser | null>(null);
   const [resetPassValue, setResetPassValue] = useState('');
+
+  // Edit category & location inline target
+  const [editLocTarget, setEditLocTarget] = useState<SafeUser | null>(null);
+  const [editJenis, setEditJenis] = useState<EmployeeCategory>('induk');
+  const [editLokasiTugas, setEditLokasiTugas] = useState('');
+  const [editLokasiLat, setEditLokasiLat] = useState('');
+  const [editLokasiLng, setEditLokasiLng] = useState('');
+  const [editLokasiRadius, setEditLokasiRadius] = useState('100');
+
+  // Bulk Excel/CSV download & upload state
+  const bulkInputRef = useRef<HTMLInputElement | null>(null);
+  const [bulkFileName, setBulkFileName] = useState('');
+  const [bulkParsed, setBulkParsed] = useState<ParsedEmployeeFile | null>(null);
+  const [bulkMode, setBulkMode] = useState<'upsert' | 'skip_existing'>('upsert');
+  const [bulkDownloading, setBulkDownloading] = useState(false);
+  const [bulkUploading, setBulkUploading] = useState(false);
+  const [bulkMsg, setBulkMsg] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   // Settings form
   const [formSettings, setFormSettings] = useState<PuskesmasSettings>(settings);
@@ -284,27 +325,243 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     e.preventDefault();
     setUserMsg(null);
     try {
+      const payload: Record<string, unknown> = {
+        nip_nik: newNip,
+        name: newName,
+        jabatan: newJabatan,
+        unit_poli: newUnit,
+        status_pegawai: newStatusPeg,
+        role: newRole,
+        jenis_karyawan: newJenis,
+        password: newPassword,
+      };
+      if (newJenis === 'pustu_polindes') {
+        payload.lokasi_tugas = newLokasiTugas.trim();
+        payload.lokasi_lat = newLokasiLat === '' ? null : Number(newLokasiLat);
+        payload.lokasi_lng = newLokasiLng === '' ? null : Number(newLokasiLng);
+        payload.lokasi_radius_m = newLokasiRadius === '' ? 100 : Number(newLokasiRadius);
+      }
+
       await apiFetch('/api/users', {
         method: 'POST',
-        body: JSON.stringify({
-          nip_nik: newNip,
-          name: newName,
-          jabatan: newJabatan,
-          unit_poli: newUnit,
-          status_pegawai: newStatusPeg,
-          role: newRole,
-          password: newPassword,
-        }),
+        body: JSON.stringify(payload),
       });
       setNewNip('');
       setNewName('');
       setNewJabatan('');
       setNewPassword('');
-      setUserMsg('Akun pegawai baru berhasil dibuat dan siap digunakan login.');
+      setNewJenis('induk');
+      setNewLokasiTugas('');
+      setNewLokasiLat('');
+      setNewLokasiLng('');
+      setNewLokasiRadius('100');
+      setUserMsg('Akun pegawai baru berhasil dibuat dan siap digunakan absen.');
       await loadUsers();
       onDataChanged();
     } catch (err) {
       setUserMsg(err instanceof Error ? err.message : 'Gagal menambah pegawai.');
+    }
+  };
+
+  const handleUseCurrentGpsForNewUser = async () => {
+    setUserMsg(null);
+    try {
+      const pos = await getBrowserGps();
+      setNewLokasiLat(pos.lat.toFixed(6));
+      setNewLokasiLng(pos.lng.toFixed(6));
+      setUserMsg('Koordinat GPS saat ini berhasil disalin ke form pegawai baru.');
+    } catch (err) {
+      setUserMsg(err instanceof Error ? err.message : 'Gagal membaca GPS.');
+    }
+  };
+
+  const openEditLocation = (u: SafeUser) => {
+    setResetTarget(null);
+    setEditLocTarget(u);
+    setEditJenis(u.jenis_karyawan);
+    setEditLokasiTugas(
+      u.jenis_karyawan === 'pustu_polindes'
+        ? u.lokasi_tugas
+        : ''
+    );
+    setEditLokasiLat(u.lokasi_lat !== null ? String(u.lokasi_lat) : '');
+    setEditLokasiLng(u.lokasi_lng !== null ? String(u.lokasi_lng) : '');
+    setEditLokasiRadius(u.lokasi_radius_m ? String(u.lokasi_radius_m) : '100');
+    setUserMsg(null);
+  };
+
+  const handleUseCurrentGpsForEditUser = async () => {
+    setUserMsg(null);
+    try {
+      const pos = await getBrowserGps();
+      setEditLokasiLat(pos.lat.toFixed(6));
+      setEditLokasiLng(pos.lng.toFixed(6));
+      setUserMsg('Koordinat GPS saat ini berhasil disalin ke lokasi Pustu/Polindes.');
+    } catch (err) {
+      setUserMsg(err instanceof Error ? err.message : 'Gagal membaca GPS.');
+    }
+  };
+
+  const handleSaveUserLocation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editLocTarget) return;
+    setUserMsg(null);
+    try {
+      const payload: Record<string, unknown> = {
+        jenis_karyawan: editJenis,
+      };
+      if (editJenis === 'pustu_polindes') {
+        payload.lokasi_tugas = editLokasiTugas.trim();
+        payload.lokasi_lat = editLokasiLat === '' ? null : Number(editLokasiLat);
+        payload.lokasi_lng = editLokasiLng === '' ? null : Number(editLokasiLng);
+        payload.lokasi_radius_m =
+          editLokasiRadius === '' ? 100 : Number(editLokasiRadius);
+      } else {
+        payload.lokasi_tugas = settings.puskesmas_name;
+        payload.lokasi_lat = null;
+        payload.lokasi_lng = null;
+        payload.lokasi_radius_m = null;
+      }
+
+      await apiFetch(`/api/users/${editLocTarget.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      setUserMsg(
+        `Kategori & lokasi tugas untuk ${editLocTarget.name} berhasil diperbarui.`
+      );
+      setEditLocTarget(null);
+      await loadUsers();
+      onDataChanged();
+    } catch (err) {
+      setUserMsg(
+        err instanceof Error ? err.message : 'Gagal memperbarui lokasi pegawai.'
+      );
+    }
+  };
+
+  const handleDownloadEmployeeFormat = async (withData: boolean) => {
+    setBulkMsg(null);
+    setBulkDownloading(true);
+    try {
+      await downloadEmployeeTemplateExcel(withData);
+      setBulkMsg({
+        type: 'success',
+        text: withData
+          ? 'File data seluruh pegawai (.xlsx) berhasil diunduh.'
+          : 'Format template dokumen pegawai (.xlsx) berhasil diunduh.',
+      });
+    } catch (err) {
+      setBulkMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal mengunduh format dokumen.',
+      });
+    } finally {
+      setBulkDownloading(false);
+    }
+  };
+
+  const handleBulkFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    setBulkMsg(null);
+    if (!file) return;
+    try {
+      const parsed = await parseEmployeeUploadFile(file);
+      if (parsed.rows.length === 0) {
+        setBulkParsed(null);
+        setBulkFileName('');
+        setBulkMsg({
+          type: 'error',
+          text: 'Dokumen kosong atau tidak berisi baris data pegawai.',
+        });
+        return;
+      }
+      setBulkFileName(file.name);
+      setBulkParsed(parsed);
+    } catch (err) {
+      setBulkParsed(null);
+      setBulkFileName('');
+      setBulkMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal membaca file dokumen.',
+      });
+    } finally {
+      if (bulkInputRef.current) {
+        bulkInputRef.current.value = '';
+      }
+    }
+  };
+
+  const handleClearBulk = () => {
+    setBulkFileName('');
+    setBulkParsed(null);
+    setBulkMsg(null);
+    if (bulkInputRef.current) {
+      bulkInputRef.current.value = '';
+    }
+  };
+
+  const handleBulkUploadSubmit = async () => {
+    if (!bulkParsed) return;
+    const validRows = bulkParsed.rows.filter((r) => r.errors.length === 0);
+    if (validRows.length === 0) {
+      setBulkMsg({
+        type: 'error',
+        text: 'Tidak ada baris valid untuk diunggah. Periksa kembali kolom wajib.',
+      });
+      return;
+    }
+
+    setBulkUploading(true);
+    setBulkMsg(null);
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        inserted: number;
+        updated: number;
+        skipped: number;
+        failed: Array<{ rowNumber: number; nip_nik: string; error: string }>;
+        message: string;
+      }>('/api/users/bulk', {
+        method: 'POST',
+        body: JSON.stringify({
+          mode: bulkMode,
+          rows: validRows.map((r) => ({
+            rowNumber: r.rowNumber,
+            nip_nik: r.nip_nik,
+            name: r.name,
+            jabatan: r.jabatan,
+            unit_poli: r.unit_poli,
+            status_pegawai: r.status_pegawai,
+            role: r.role,
+            jenis_karyawan: r.jenis_karyawan,
+            lokasi_tugas: r.lokasi_tugas,
+            lokasi_lat: r.lokasi_lat,
+            lokasi_lng: r.lokasi_lng,
+            lokasi_radius_m: r.lokasi_radius_m,
+            password: r.password,
+          })),
+        }),
+      });
+      const detail =
+        res.failed.length > 0
+          ? ` (${res.failed.slice(0, 3).map((f) => `Baris ${f.rowNumber}: ${f.error}`).join('; ')})`
+          : '';
+      setBulkMsg({
+        type: res.failed.length > 0 && res.inserted === 0 && res.updated === 0 ? 'error' : 'success',
+        text: `${res.message}${detail}`,
+      });
+      setBulkParsed(null);
+      setBulkFileName('');
+      await loadUsers();
+      onDataChanged();
+    } catch (err) {
+      setBulkMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal mengunggah data pegawai.',
+      });
+    } finally {
+      setBulkUploading(false);
     }
   };
 
@@ -468,7 +725,8 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                     <th className="py-3 px-4">Nama Pegawai</th>
-                    <th className="py-3 px-4">Unit / Poli</th>
+                    <th className="py-3 px-4">Unit / Lokasi Tugas</th>
+                    <th className="py-3 px-4">Shift</th>
                     <th className="py-3 px-4">Masuk</th>
                     <th className="py-3 px-4">Pulang</th>
                     <th className="py-3 px-4 text-right">Jarak GPS</th>
@@ -484,7 +742,15 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                           {row.nip_nik} · {row.jabatan}
                         </p>
                       </td>
-                      <td className="py-2.5 px-4 text-slate-600">{row.unit_poli}</td>
+                      <td className="py-2.5 px-4">
+                        <p className="font-medium text-slate-800">{row.unit_poli}</p>
+                        <p className="text-[11px] text-slate-500">
+                          {EMPLOYEE_CATEGORY_LABELS[row.jenis_karyawan]} · {row.lokasi_tugas}
+                        </p>
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap">
+                        {row.shift_type ? SHIFT_LABELS[row.shift_type] : '-'}
+                      </td>
                       <td className="py-2.5 px-4 font-mono tabular-nums text-slate-800">
                         {row.check_in_time || '-'}
                       </td>
@@ -814,7 +1080,196 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
       )}
 
       {subTab === 'users' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="space-y-6">
+          {/* Bulk Format Download & Batch Upload Panel */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Unduh Format Dokumen &amp; Upload Pegawai Bersama-sama
+                  </h3>
+                </div>
+                <p className="text-xs text-slate-500">
+                  Unduh format Excel (.xlsx), lengkapi data pegawai Induk, Pustu/Polindes (dengan koordinat desa), atau Rawat Inap, lalu unggah kembali sekaligus.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={bulkDownloading}
+                  onClick={() => handleDownloadEmployeeFormat(false)}
+                  className="h-9 px-3.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                >
+                  <Download className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Unduh Format (.xlsx)</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkDownloading}
+                  onClick={() => handleDownloadEmployeeFormat(true)}
+                  className="h-9 px-3.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                >
+                  <Download className="w-3.5 h-3.5 text-slate-600" />
+                  <span>Unduh Data Pegawai (.xlsx)</span>
+                </button>
+                <input
+                  ref={bulkInputRef}
+                  type="file"
+                  accept=".xlsx,.csv"
+                  onChange={handleBulkFileSelect}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => bulkInputRef.current?.click()}
+                  className="h-9 px-3.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Upload File (.xlsx / .csv)</span>
+                </button>
+              </div>
+            </div>
+
+            {bulkMsg && (
+              <p
+                className={`text-xs font-medium rounded-lg p-3 border ${
+                  bulkMsg.type === 'success'
+                    ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
+                    : 'text-red-700 bg-red-50 border-red-200'
+                }`}
+              >
+                {bulkMsg.text}
+              </p>
+            )}
+
+            {bulkParsed && (
+              <div className="pt-4 border-t border-slate-200 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-xs text-slate-600 space-x-2">
+                    <span className="font-semibold text-slate-900">{bulkFileName}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums">
+                      {bulkParsed.rows.length} baris terbaca
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-semibold text-emerald-700 font-mono tabular-nums">
+                      {bulkParsed.validCount} siap diunggah
+                    </span>
+                    {bulkParsed.errorCount > 0 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-semibold text-red-700 font-mono tabular-nums">
+                          {bulkParsed.errorCount} perlu diperbaiki
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={bulkMode}
+                      onChange={(e) =>
+                        setBulkMode(e.target.value as 'upsert' | 'skip_existing')
+                      }
+                      className="h-9 px-2.5 rounded-lg border border-slate-300 text-xs bg-white text-slate-700"
+                    >
+                      <option value="upsert">
+                        Perbarui data jika NIP/NIK sudah ada
+                      </option>
+                      <option value="skip_existing">
+                        Lewati NIP/NIK yang sudah ada
+                      </option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={handleClearBulk}
+                      className="h-9 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bulkUploading || bulkParsed.validCount === 0}
+                      onClick={handleBulkUploadSubmit}
+                      className="h-9 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-55 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      {bulkUploading
+                        ? 'Menyimpan Massal...'
+                        : `Simpan ${bulkParsed.validCount} Pegawai`}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto max-h-72 overflow-y-auto border border-slate-200 rounded-xl">
+                  <table className="w-full text-left border-collapse">
+                    <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                      <tr>
+                        <th className="py-2.5 px-3">Baris</th>
+                        <th className="py-2.5 px-3">NIP / NIK</th>
+                        <th className="py-2.5 px-3">Nama &amp; Jabatan</th>
+                        <th className="py-2.5 px-3">Unit / Status</th>
+                        <th className="py-2.5 px-3">Kategori &amp; Lokasi GPS</th>
+                        <th className="py-2.5 px-3">Validasi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs">
+                      {bulkParsed.rows.map((r, i) => (
+                        <tr
+                          key={`${r.rowNumber}-${i}`}
+                          className={r.errors.length > 0 ? 'bg-red-50/40' : ''}
+                        >
+                          <td className="py-2 px-3 font-mono tabular-nums text-slate-500">
+                            {r.rowNumber}
+                          </td>
+                          <td className="py-2 px-3 font-mono tabular-nums text-slate-900">
+                            {r.nip_nik || '-'}
+                          </td>
+                          <td className="py-2 px-3">
+                            <p className="font-semibold text-slate-900">{r.name || '-'}</p>
+                            <p className="text-[11px] text-slate-500">{r.jabatan || '-'}</p>
+                          </td>
+                          <td className="py-2 px-3 text-slate-600">
+                            {r.unit_poli || '-'} · {r.status_pegawai}
+                          </td>
+                          <td className="py-2 px-3 text-slate-700">
+                            <p className="font-medium">
+                              {EMPLOYEE_CATEGORY_LABELS[r.jenis_karyawan]}
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              {r.lokasi_tugas}
+                              {r.jenis_karyawan === 'pustu_polindes' &&
+                                r.lokasi_lat !== null &&
+                                r.lokasi_lng !== null && (
+                                  <span className="font-mono tabular-nums ml-1">
+                                    ({r.lokasi_lat.toFixed(4)}, {r.lokasi_lng.toFixed(4)})
+                                  </span>
+                                )}
+                            </p>
+                          </td>
+                          <td className="py-2 px-3">
+                            {r.errors.length === 0 ? (
+                              <span className="font-semibold text-emerald-700">
+                                Valid
+                              </span>
+                            ) : (
+                              <span className="font-medium text-red-700">
+                                {r.errors.join('; ')}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <form
             onSubmit={handleCreateUser}
             className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-6 space-y-3.5"
@@ -916,6 +1371,96 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Jenis Karyawan &amp; Aturan GPS
+              </label>
+              <select
+                value={newJenis}
+                onChange={(e) => setNewJenis(e.target.value as EmployeeCategory)}
+                className="w-full h-10 px-2.5 rounded-lg border border-slate-300 text-xs bg-white"
+              >
+                <option value="induk">
+                  Puskesmas Induk (GPS Gedung Puskesmas Kebonagung)
+                </option>
+                <option value="pustu_polindes">
+                  Pustu / Polindes Desa (GPS Gedung Desa Masing-masing)
+                </option>
+                <option value="rawat_inap">
+                  Rawat Inap (3 Shift Pagi/Sore/Malam · GPS Puskesmas)
+                </option>
+              </select>
+            </div>
+
+            {newJenis === 'pustu_polindes' && (
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-800">
+                    Lokasi Gedung Pustu / Polindes
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleUseCurrentGpsForNewUser}
+                    className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Compass className="w-3 h-3" />
+                    <span>Salin GPS Sekarang</span>
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  required
+                  value={newLokasiTugas}
+                  onChange={(e) => setNewLokasiTugas(e.target.value)}
+                  placeholder="Contoh: Pustu Desa Ploso / Polindes Kebonagung"
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300 text-xs bg-white"
+                />
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-0.5">
+                      Latitude
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      required
+                      value={newLokasiLat}
+                      onChange={(e) => setNewLokasiLat(e.target.value)}
+                      placeholder="-8.210..."
+                      className="w-full h-9 px-2 rounded-lg border border-slate-300 text-xs font-mono tabular-nums bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-0.5">
+                      Longitude
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      required
+                      value={newLokasiLng}
+                      onChange={(e) => setNewLokasiLng(e.target.value)}
+                      placeholder="111.14..."
+                      className="w-full h-9 px-2 rounded-lg border border-slate-300 text-xs font-mono tabular-nums bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-0.5">
+                      Radius (m)
+                    </label>
+                    <input
+                      type="number"
+                      min={25}
+                      max={2000}
+                      value={newLokasiRadius}
+                      onChange={(e) => setNewLokasiRadius(e.target.value)}
+                      className="w-full h-9 px-2 rounded-lg border border-slate-300 text-xs font-mono tabular-nums bg-white"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Password Awal (opsional)
               </label>
               <input
@@ -945,10 +1490,10 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
             <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  Daftar Pegawai &amp; Hak Akses ({users.length})
+                  Daftar Pegawai, Lokasi Tugas &amp; Hak Akses ({users.length})
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Password default karyawan: <span className="font-mono font-semibold text-slate-700">pkmkba1234</span>. Klik &quot;Atur Password&quot; untuk mengubah per pegawai.
+                  Password default karyawan: <span className="font-mono font-semibold text-slate-700">pkmkba1234</span>. Klik &quot;Edit Lokasi&quot; untuk mengatur kategori Pustu/Polindes atau Rawat Inap.
                 </p>
               </div>
               <button
@@ -993,12 +1538,131 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
               </form>
             )}
 
+            {editLocTarget && (
+              <form
+                onSubmit={handleSaveUserLocation}
+                className="p-4 bg-emerald-50/50 border-b border-emerald-200 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-900">
+                    Ubah Jenis &amp; Lokasi GPS: {editLocTarget.name} ({editLocTarget.nip_nik})
+                  </span>
+                  {editJenis === 'pustu_polindes' && (
+                    <button
+                      type="button"
+                      onClick={handleUseCurrentGpsForEditUser}
+                      className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Compass className="w-3.5 h-3.5" />
+                      <span>Salin GPS Saat Ini</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Jenis Karyawan
+                    </label>
+                    <select
+                      value={editJenis}
+                      onChange={(e) => setEditJenis(e.target.value as EmployeeCategory)}
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 text-xs bg-white"
+                    >
+                      <option value="induk">Puskesmas Induk</option>
+                      <option value="pustu_polindes">Pustu / Polindes Desa</option>
+                      <option value="rawat_inap">Rawat Inap (3 Shift)</option>
+                    </select>
+                  </div>
+                  {editJenis === 'pustu_polindes' ? (
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Nama Pustu / Polindes Desa
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={editLokasiTugas}
+                        onChange={(e) => setEditLokasiTugas(e.target.value)}
+                        placeholder="Pustu Desa Ploso / Polindes Kebonagung"
+                        className="w-full h-9 px-2.5 rounded-lg border border-slate-300 text-xs bg-white"
+                      />
+                    </div>
+                  ) : (
+                    <div className="flex items-end text-xs text-slate-600 pb-2">
+                      Titik GPS mengikuti gedung {settings.puskesmas_name}.
+                    </div>
+                  )}
+                </div>
+
+                {editJenis === 'pustu_polindes' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Latitude Gedung Desa
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        required
+                        value={editLokasiLat}
+                        onChange={(e) => setEditLokasiLat(e.target.value)}
+                        className="w-full h-9 px-2.5 rounded-lg border border-slate-300 text-xs font-mono tabular-nums bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Longitude Gedung Desa
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        required
+                        value={editLokasiLng}
+                        onChange={(e) => setEditLokasiLng(e.target.value)}
+                        className="w-full h-9 px-2.5 rounded-lg border border-slate-300 text-xs font-mono tabular-nums bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Radius GPS (meter)
+                      </label>
+                      <input
+                        type="number"
+                        min={25}
+                        max={2000}
+                        value={editLokasiRadius}
+                        onChange={(e) => setEditLokasiRadius(e.target.value)}
+                        className="w-full h-9 px-2.5 rounded-lg border border-slate-300 text-xs font-mono tabular-nums bg-white"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditLocTarget(null)}
+                    className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs text-slate-700 cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="h-9 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Simpan Lokasi
+                  </button>
+                </div>
+              </form>
+            )}
+
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                     <th className="py-3 px-4">Pegawai &amp; NIP/NIK</th>
-                    <th className="py-3 px-3">Unit / Status</th>
+                    <th className="py-3 px-3">Kategori &amp; Lokasi GPS</th>
                     <th className="py-3 px-3">Level Akses</th>
                     <th className="py-3 px-3">Password</th>
                     <th className="py-3 px-4 text-right">Aksi</th>
@@ -1010,11 +1674,24 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                       <td className="py-2.5 px-4">
                         <p className="font-semibold text-slate-900">{u.name}</p>
                         <p className="font-mono tabular-nums text-slate-500">
-                          {u.nip_nik}
+                          {u.nip_nik} · {u.unit_poli} ({u.status_pegawai})
                         </p>
                       </td>
-                      <td className="py-2.5 px-3 text-slate-600">
-                        {u.unit_poli} · {u.status_pegawai}
+                      <td className="py-2.5 px-3 text-slate-700">
+                        <p className="font-semibold text-slate-800">
+                          {EMPLOYEE_CATEGORY_LABELS[u.jenis_karyawan]}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {u.lokasi_tugas}
+                          {u.jenis_karyawan === 'pustu_polindes' &&
+                            u.lokasi_lat !== null &&
+                            u.lokasi_lng !== null && (
+                              <span className="font-mono tabular-nums ml-1">
+                                ({u.lokasi_lat.toFixed(4)}, {u.lokasi_lng.toFixed(4)} ·{' '}
+                                {u.lokasi_radius_m || 100}m)
+                              </span>
+                            )}
+                        </p>
                       </td>
                       <td className="py-2.5 px-3">
                         <span
@@ -1039,7 +1716,16 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                       <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-2">
                         <button
                           type="button"
+                          onClick={() => openEditLocation(u)}
+                          className="inline-flex items-center gap-1 font-semibold text-sky-700 hover:text-sky-800 cursor-pointer"
+                        >
+                          <MapPin className="w-3.5 h-3.5" />
+                          <span>Edit Lokasi</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => {
+                            setEditLocTarget(null);
                             setResetTarget(u);
                             setResetPassValue('');
                           }}
@@ -1235,6 +1921,136 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                 }
                 className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm font-mono"
               />
+            </div>
+          </div>
+
+          <div className="pt-4 border-t border-slate-100 space-y-3">
+            <div>
+              <h4 className="text-sm font-bold text-slate-900">
+                Jadwal 3 Shift Karyawan Rawat Inap (24 Jam)
+              </h4>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Berlaku khusus karyawan kategori Rawat Inap dengan verifikasi GPS Gedung Puskesmas Kebonagung.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                <p className="text-xs font-bold text-slate-800">Shift Pagi</p>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <div>
+                    <label className="block text-[10px] text-slate-600 mb-0.5">Masuk</label>
+                    <input
+                      type="time"
+                      value={formSettings.shift_pagi_start}
+                      onChange={(e) =>
+                        setFormSettings({ ...formSettings, shift_pagi_start: e.target.value })
+                      }
+                      className="w-full h-8 px-1.5 rounded border border-slate-300 text-xs font-mono bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-600 mb-0.5">Batas</label>
+                    <input
+                      type="time"
+                      value={formSettings.shift_pagi_deadline}
+                      onChange={(e) =>
+                        setFormSettings({ ...formSettings, shift_pagi_deadline: e.target.value })
+                      }
+                      className="w-full h-8 px-1.5 rounded border border-slate-300 text-xs font-mono bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-600 mb-0.5">Pulang</label>
+                    <input
+                      type="time"
+                      value={formSettings.shift_pagi_end}
+                      onChange={(e) =>
+                        setFormSettings({ ...formSettings, shift_pagi_end: e.target.value })
+                      }
+                      className="w-full h-8 px-1.5 rounded border border-slate-300 text-xs font-mono bg-white"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                <p className="text-xs font-bold text-slate-800">Shift Sore</p>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <div>
+                    <label className="block text-[10px] text-slate-600 mb-0.5">Masuk</label>
+                    <input
+                      type="time"
+                      value={formSettings.shift_sore_start}
+                      onChange={(e) =>
+                        setFormSettings({ ...formSettings, shift_sore_start: e.target.value })
+                      }
+                      className="w-full h-8 px-1.5 rounded border border-slate-300 text-xs font-mono bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-600 mb-0.5">Batas</label>
+                    <input
+                      type="time"
+                      value={formSettings.shift_sore_deadline}
+                      onChange={(e) =>
+                        setFormSettings({ ...formSettings, shift_sore_deadline: e.target.value })
+                      }
+                      className="w-full h-8 px-1.5 rounded border border-slate-300 text-xs font-mono bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-600 mb-0.5">Pulang</label>
+                    <input
+                      type="time"
+                      value={formSettings.shift_sore_end}
+                      onChange={(e) =>
+                        setFormSettings({ ...formSettings, shift_sore_end: e.target.value })
+                      }
+                      className="w-full h-8 px-1.5 rounded border border-slate-300 text-xs font-mono bg-white"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                <p className="text-xs font-bold text-slate-800">Shift Malam (Lintas Hari)</p>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <div>
+                    <label className="block text-[10px] text-slate-600 mb-0.5">Masuk</label>
+                    <input
+                      type="time"
+                      value={formSettings.shift_malam_start}
+                      onChange={(e) =>
+                        setFormSettings({ ...formSettings, shift_malam_start: e.target.value })
+                      }
+                      className="w-full h-8 px-1.5 rounded border border-slate-300 text-xs font-mono bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-600 mb-0.5">Batas</label>
+                    <input
+                      type="time"
+                      value={formSettings.shift_malam_deadline}
+                      onChange={(e) =>
+                        setFormSettings({ ...formSettings, shift_malam_deadline: e.target.value })
+                      }
+                      className="w-full h-8 px-1.5 rounded border border-slate-300 text-xs font-mono bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-600 mb-0.5">Pulang</label>
+                    <input
+                      type="time"
+                      value={formSettings.shift_malam_end}
+                      onChange={(e) =>
+                        setFormSettings({ ...formSettings, shift_malam_end: e.target.value })
+                      }
+                      className="w-full h-8 px-1.5 rounded border border-slate-300 text-xs font-mono bg-white"
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 

@@ -66,6 +66,33 @@ export async function downloadExcelFile(
   setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
 }
 
+export async function downloadEmployeeTemplateExcel(
+  withExistingData = false
+): Promise<void> {
+  const headers = new Headers();
+  if (inMemoryToken) {
+    headers.set('Authorization', `Bearer ${inMemoryToken}`);
+  }
+  const res = await fetch(
+    `/api/users/template${withExistingData ? '?with_data=1' : ''}`,
+    { headers }
+  );
+  if (!res.ok) {
+    throw new Error('Gagal mengunduh format dokumen pegawai.');
+  }
+  const blob = await res.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = withExistingData
+    ? 'Data_Pegawai_Puskesmas_Kebonagung.xlsx'
+    : 'Format_Data_Pegawai_Puskesmas_Kebonagung.xlsx';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+}
+
 export interface GpsPosition {
   lat: number;
   lng: number;

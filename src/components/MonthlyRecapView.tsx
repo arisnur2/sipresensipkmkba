@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FileSpreadsheet, Search } from 'lucide-react';
 import { apiFetch, downloadExcelFile } from '../api';
 import {
+  EMPLOYEE_CATEGORY_LABELS,
   MONTH_NAMES_ID,
   type MonthlyRecapResponse,
   type SafeUser,
@@ -71,7 +72,8 @@ export const MonthlyRecapView: React.FC<MonthlyRecapViewProps> = ({
       (e) =>
         e.name.toLowerCase().includes(q) ||
         e.nip_nik.toLowerCase().includes(q) ||
-        e.unit_poli.toLowerCase().includes(q)
+        e.unit_poli.toLowerCase().includes(q) ||
+        e.lokasi_tugas.toLowerCase().includes(q)
     );
   }, [recap, search]);
 
@@ -265,8 +267,11 @@ export const MonthlyRecapView: React.FC<MonthlyRecapViewProps> = ({
                           {emp.nip_nik}
                         </p>
                       </td>
-                      <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
-                        {emp.unit_poli}
+                      <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
+                        <p className="font-medium">{emp.unit_poli}</p>
+                        <p className="text-[11px] text-slate-500">
+                          {EMPLOYEE_CATEGORY_LABELS[emp.jenis_karyawan]} · {emp.lokasi_tugas}
+                        </p>
                       </td>
                       <td className="py-2.5 px-2.5 font-mono tabular-nums text-right font-semibold text-slate-900">
                         {emp.hadir_harian}

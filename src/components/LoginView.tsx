@@ -22,7 +22,12 @@ import {
   setAuthToken,
   type GpsPosition,
 } from '../api';
-import { CATEGORY_META, type ActivityCategory, type SafeUser } from '../types';
+import {
+  CATEGORY_META,
+  type ActivityCategory,
+  type SafeUser,
+  type ShiftType,
+} from '../types';
 
 interface LoginViewProps {
   needsSetup: boolean;
@@ -61,6 +66,15 @@ interface PublicOptionsResponse {
     checkin_start: string;
     checkin_deadline: string;
     checkout_start: string;
+    shift_pagi_start?: string;
+    shift_pagi_deadline?: string;
+    shift_pagi_end?: string;
+    shift_sore_start?: string;
+    shift_sore_deadline?: string;
+    shift_sore_end?: string;
+    shift_malam_start?: string;
+    shift_malam_deadline?: string;
+    shift_malam_end?: string;
   };
   serverNow: {
     dateStr: string;
@@ -75,6 +89,8 @@ interface QuickReceipt {
   employee_name: string;
   unit_poli: string;
   jabatan: string;
+  location_name?: string;
+  shift_label?: string;
   action_label: string;
   status: string;
   timestamp_wib: string;
@@ -126,6 +142,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   // Quick attendance state
   const [pubData, setPubData] = useState<PublicOptionsResponse | null>(null);
   const [quickOption, setQuickOption] = useState<QuickOption>('daily_in');
+  const [shiftType, setShiftType] = useState<ShiftType>('reguler');
   const [izinType, setIzinType] = useState<'Izin' | 'Sakit'>('Izin');
   const [selectedScheduleId, setSelectedScheduleId] = useState<number | ''>('');
   const [activityStatus, setActivityStatus] = useState<'Hadir' | 'Tugas Luar' | 'Izin'>('Hadir');
@@ -260,6 +277,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             action_type,
             schedule_id: quickOption === 'activity' ? selectedScheduleId : undefined,
             status_mode,
+            shift_type: shiftType,
             lat: currentGps?.lat ?? null,
             lng: currentGps?.lng ?? null,
             accuracy: currentGps?.accuracy ?? null,
@@ -733,6 +751,44 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     </div>
 
                     <form onSubmit={handleQuickAttendance} className="space-y-3.5">
+                      {(quickOption === 'daily_in' ||
+                        quickOption === 'tugas_luar' ||
+                        quickOption === 'izin_sakit') && (
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-slate-700">
+                              Shift Tugas (Rawat Inap pilih Pagi / Sore / Malam)
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 bg-slate-100 rounded-lg">
+                            {(
+                              [
+                                { id: 'reguler', label: 'Reguler (Induk/Pustu)' },
+                                { id: 'pagi', label: 'Shift Pagi' },
+                                { id: 'sore', label: 'Shift Sore' },
+                                { id: 'malam', label: 'Shift Malam' },
+                              ] as const
+                            ).map((sh) => (
+                              <button
+                                key={sh.id}
+                                type="button"
+                                onClick={() => setShiftType(sh.id)}
+                                className={`h-8 px-2 rounded-md text-[11px] font-semibold whitespace-nowrap truncate cursor-pointer ${
+                                  shiftType === sh.id
+                                    ? 'bg-white text-emerald-800 shadow-xs'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                {sh.label}
+                              </button>
+                            ))}
+                          </div>
+                          <p className="text-[11px] text-slate-500">
+                            Karyawan Pustu/Polindes otomatis diverifikasi ke koordinat gedung desa masing-masing.
+                          </p>
+                        </div>
+                      )}
+
                       {quickOption === 'izin_sakit' && (
                         <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-lg">
                           {(['Izin', 'Sakit'] as const).map((t) => (
@@ -894,6 +950,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                           </div>
                           <p className="text-xs text-emerald-950 font-semibold">
                             {receipt.employee_name} · {receipt.unit_poli}
+                            {receipt.location_name ? ` (${receipt.location_name})` : ''}
                           </p>
                           <p className="text-xs text-emerald-800 font-mono tabular-nums">
                             {receipt.action_label} · {receipt.status} · {receipt.timestamp_wib}

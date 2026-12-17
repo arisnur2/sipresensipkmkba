@@ -5,6 +5,10 @@ import path from 'node:path';
 
 export type UserRole = 'admin' | 'pegawai';
 
+export type EmployeeCategory = 'induk' | 'pustu_polindes' | 'rawat_inap';
+
+export type ShiftType = 'reguler' | 'pagi' | 'sore' | 'malam';
+
 export type ActivityCategory =
   | 'apel'
   | 'rapat'
@@ -29,6 +33,11 @@ export interface UserRow {
   unit_poli: string;
   status_pegawai: string;
   role: UserRole;
+  jenis_karyawan: EmployeeCategory;
+  lokasi_tugas: string;
+  lokasi_lat: number | null;
+  lokasi_lng: number | null;
+  lokasi_radius_m: number | null;
   password_hash: string | null;
   is_active: number;
   created_at: string;
@@ -42,6 +51,11 @@ export interface SafeUser {
   unit_poli: string;
   status_pegawai: string;
   role: UserRole;
+  jenis_karyawan: EmployeeCategory;
+  lokasi_tugas: string;
+  lokasi_lat: number | null;
+  lokasi_lng: number | null;
+  lokasi_radius_m: number | null;
   has_password: boolean;
   is_active: boolean;
   created_at: string;
@@ -56,6 +70,15 @@ export interface PuskesmasSettings {
   checkin_start: string;
   checkin_deadline: string;
   checkout_start: string;
+  shift_pagi_start: string;
+  shift_pagi_deadline: string;
+  shift_pagi_end: string;
+  shift_sore_start: string;
+  shift_sore_deadline: string;
+  shift_sore_end: string;
+  shift_malam_start: string;
+  shift_malam_deadline: string;
+  shift_malam_end: string;
   reminder_minutes: number;
   workdays: number[];
 }
@@ -82,6 +105,7 @@ export interface DailyAttendanceRow {
   id: number;
   user_id: number;
   attendance_date: string;
+  shift_type: ShiftType;
   check_in_time: string | null;
   check_in_lat: number | null;
   check_in_lng: number | null;
@@ -135,6 +159,11 @@ db.exec(`
     unit_poli TEXT NOT NULL,
     status_pegawai TEXT NOT NULL DEFAULT 'PNS',
     role TEXT NOT NULL DEFAULT 'pegawai',
+    jenis_karyawan TEXT NOT NULL DEFAULT 'induk',
+    lokasi_tugas TEXT NOT NULL DEFAULT 'UPT Puskesmas Kebonagung',
+    lokasi_lat REAL,
+    lokasi_lng REAL,
+    lokasi_radius_m INTEGER,
     password_hash TEXT,
     is_active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL
@@ -144,6 +173,7 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     attendance_date TEXT NOT NULL,
+    shift_type TEXT NOT NULL DEFAULT 'reguler',
     check_in_time TEXT,
     check_in_lat REAL,
     check_in_lng REAL,
@@ -194,6 +224,20 @@ db.exec(`
   );
 `);
 
+function ensureColumn(table: string, column: string, definition: string): void {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
+ensureColumn('users', 'jenis_karyawan', "TEXT NOT NULL DEFAULT 'induk'");
+ensureColumn('users', 'lokasi_tugas', "TEXT NOT NULL DEFAULT 'UPT Puskesmas Kebonagung'");
+ensureColumn('users', 'lokasi_lat', 'REAL');
+ensureColumn('users', 'lokasi_lng', 'REAL');
+ensureColumn('users', 'lokasi_radius_m', 'INTEGER');
+ensureColumn('daily_attendance', 'shift_type', "TEXT NOT NULL DEFAULT 'reguler'");
+
 const DEFAULT_SETTINGS: Record<string, string> = {
   puskesmas_name: 'UPT Puskesmas Kebonagung',
   puskesmas_address:
@@ -204,6 +248,15 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   checkin_start: '06:30',
   checkin_deadline: '07:30',
   checkout_start: '14:00',
+  shift_pagi_start: '07:00',
+  shift_pagi_deadline: '07:30',
+  shift_pagi_end: '14:00',
+  shift_sore_start: '14:00',
+  shift_sore_deadline: '14:15',
+  shift_sore_end: '21:00',
+  shift_malam_start: '21:00',
+  shift_malam_deadline: '21:15',
+  shift_malam_end: '07:00',
   reminder_minutes: '15',
   workdays: '1,2,3,4,5,6',
 };
@@ -274,6 +327,15 @@ export function getSettings(): PuskesmasSettings {
     checkin_start: map.checkin_start,
     checkin_deadline: map.checkin_deadline,
     checkout_start: map.checkout_start,
+    shift_pagi_start: map.shift_pagi_start,
+    shift_pagi_deadline: map.shift_pagi_deadline,
+    shift_pagi_end: map.shift_pagi_end,
+    shift_sore_start: map.shift_sore_start,
+    shift_sore_deadline: map.shift_sore_deadline,
+    shift_sore_end: map.shift_sore_end,
+    shift_malam_start: map.shift_malam_start,
+    shift_malam_deadline: map.shift_malam_deadline,
+    shift_malam_end: map.shift_malam_end,
     reminder_minutes: Number(map.reminder_minutes),
     workdays: map.workdays
       .split(',')
@@ -310,6 +372,33 @@ export function updateSettings(patch: Partial<PuskesmasSettings>): PuskesmasSett
     }
     if (patch.checkout_start !== undefined) {
       upsert.run('checkout_start', String(patch.checkout_start));
+    }
+    if (patch.shift_pagi_start !== undefined) {
+      upsert.run('shift_pagi_start', String(patch.shift_pagi_start));
+    }
+    if (patch.shift_pagi_deadline !== undefined) {
+      upsert.run('shift_pagi_deadline', String(patch.shift_pagi_deadline));
+    }
+    if (patch.shift_pagi_end !== undefined) {
+      upsert.run('shift_pagi_end', String(patch.shift_pagi_end));
+    }
+    if (patch.shift_sore_start !== undefined) {
+      upsert.run('shift_sore_start', String(patch.shift_sore_start));
+    }
+    if (patch.shift_sore_deadline !== undefined) {
+      upsert.run('shift_sore_deadline', String(patch.shift_sore_deadline));
+    }
+    if (patch.shift_sore_end !== undefined) {
+      upsert.run('shift_sore_end', String(patch.shift_sore_end));
+    }
+    if (patch.shift_malam_start !== undefined) {
+      upsert.run('shift_malam_start', String(patch.shift_malam_start));
+    }
+    if (patch.shift_malam_deadline !== undefined) {
+      upsert.run('shift_malam_deadline', String(patch.shift_malam_deadline));
+    }
+    if (patch.shift_malam_end !== undefined) {
+      upsert.run('shift_malam_end', String(patch.shift_malam_end));
     }
     if (patch.reminder_minutes !== undefined && Number.isFinite(patch.reminder_minutes)) {
       upsert.run('reminder_minutes', String(Math.max(5, Math.min(180, Math.round(patch.reminder_minutes)))));
@@ -391,7 +480,105 @@ export function verifyAuthToken(token: string): TokenPayload | null {
   }
 }
 
+export function normalizeEmployeeCategory(val: unknown): EmployeeCategory {
+  if (val === 'pustu_polindes' || val === 'rawat_inap') return val;
+  return 'induk';
+}
+
+export function resolveEmployeeGpsTarget(
+  user: UserRow,
+  settings: PuskesmasSettings
+):
+  | { ok: true; lat: number; lng: number; radius: number; locationName: string }
+  | { ok: false; error: string } {
+  if (user.jenis_karyawan === 'pustu_polindes') {
+    if (
+      user.lokasi_lat === null ||
+      user.lokasi_lng === null ||
+      !Number.isFinite(user.lokasi_lat) ||
+      !Number.isFinite(user.lokasi_lng)
+    ) {
+      return {
+        ok: false,
+        error: `Titik GPS gedung ${user.lokasi_tugas || 'Pustu / Polindes Desa'} Anda belum diatur oleh Admin Tata Usaha.`,
+      };
+    }
+    return {
+      ok: true,
+      lat: user.lokasi_lat,
+      lng: user.lokasi_lng,
+      radius: user.lokasi_radius_m || settings.radius_meters,
+      locationName: user.lokasi_tugas || 'Pustu / Polindes Desa',
+    };
+  }
+
+  return {
+    ok: true,
+    lat: settings.lat,
+    lng: settings.lng,
+    radius: settings.radius_meters,
+    locationName: settings.puskesmas_name,
+  };
+}
+
+export function resolveShiftSchedule(
+  user: UserRow,
+  requestedShift: unknown,
+  settings: PuskesmasSettings,
+  hmStr: string
+):
+  | { ok: true; shiftType: ShiftType; label: string; deadline: string; isLate: boolean }
+  | { ok: false; error: string } {
+  if (user.jenis_karyawan === 'rawat_inap') {
+    const cleanShift =
+      requestedShift === 'pagi' || requestedShift === 'sore' || requestedShift === 'malam'
+        ? requestedShift
+        : null;
+    if (!cleanShift) {
+      return {
+        ok: false,
+        error:
+          'Pegawai Rawat Inap wajib memilih shift tugas (Shift Pagi, Shift Sore, atau Shift Malam).',
+      };
+    }
+    if (cleanShift === 'pagi') {
+      return {
+        ok: true,
+        shiftType: 'pagi',
+        label: 'Shift Pagi',
+        deadline: settings.shift_pagi_deadline,
+        isLate: hmStr > settings.shift_pagi_deadline,
+      };
+    }
+    if (cleanShift === 'sore') {
+      return {
+        ok: true,
+        shiftType: 'sore',
+        label: 'Shift Sore',
+        deadline: settings.shift_sore_deadline,
+        isLate: hmStr > settings.shift_sore_deadline,
+      };
+    }
+    return {
+      ok: true,
+      shiftType: 'malam',
+      label: 'Shift Malam',
+      deadline: settings.shift_malam_deadline,
+      isLate: hmStr < '12:00' ? true : hmStr > settings.shift_malam_deadline,
+    };
+  }
+
+  return {
+    ok: true,
+    shiftType: 'reguler',
+    label: user.jenis_karyawan === 'pustu_polindes' ? 'Pustu / Polindes' : 'Reguler Induk',
+    deadline: settings.checkin_deadline,
+    isLate: hmStr > settings.checkin_deadline,
+  };
+}
+
 export function toSafeUser(row: UserRow): SafeUser {
+  const jenis = normalizeEmployeeCategory(row.jenis_karyawan);
   return {
     id: row.id,
     nip_nik: row.nip_nik,
@@ -400,6 +587,11 @@ export function toSafeUser(row: UserRow): SafeUser {
     unit_poli: row.unit_poli,
     status_pegawai: row.status_pegawai,
     role: row.role,
+    jenis_karyawan: jenis,
+    lokasi_tugas: row.lokasi_tugas || 'UPT Puskesmas Kebonagung',
+    lokasi_lat: row.lokasi_lat ?? null,
+    lokasi_lng: row.lokasi_lng ?? null,
+    lokasi_radius_m: row.lokasi_radius_m ?? null,
     has_password: Boolean(row.password_hash),
     is_active: row.is_active === 1,
     created_at: row.created_at,
@@ -444,6 +636,8 @@ export interface EmployeeMonthlyRecap {
   unit_poli: string;
   status_pegawai: string;
   role: UserRole;
+  jenis_karyawan: EmployeeCategory;
+  lokasi_tugas: string;
   hari_kerja: number;
   hadir_harian: number;
   tepat_waktu: number;
@@ -604,7 +798,8 @@ export function computeMonthlyRecap(
       if (d.check_in_time && d.check_out_time) {
         const [ih, im] = d.check_in_time.split(':').map(Number);
         const [oh, om] = d.check_out_time.split(':').map(Number);
-        const diff = oh * 60 + om - (ih * 60 + im);
+        let diff = oh * 60 + om - (ih * 60 + im);
+        if (diff < 0 && d.shift_type === 'malam') diff += 1440;
         if (diff > 0) totalMinutes += diff;
       } else if (
         d.check_in_time &&
@@ -651,6 +846,8 @@ export function computeMonthlyRecap(
       unit_poli: u.unit_poli,
       status_pegawai: u.status_pegawai,
       role: u.role,
+      jenis_karyawan: normalizeEmployeeCategory(u.jenis_karyawan),
+      lokasi_tugas: u.lokasi_tugas || 'UPT Puskesmas Kebonagung',
       hari_kerja: workingDaysElapsed,
       hadir_harian,
       tepat_waktu,
@@ -751,27 +948,53 @@ export function seedDemoData(adminUserId: number): {
   const createdAt = `${now.dateStr} ${now.timeStr}`;
   const settings = getSettings();
 
-  const staffSamples = [
+  const staffSamples: Array<{
+    nip_nik: string;
+    name: string;
+    jabatan: string;
+    unit_poli: string;
+    status_pegawai: string;
+    jenis_karyawan: EmployeeCategory;
+    lokasi_tugas: string;
+    lokasi_lat: number | null;
+    lokasi_lng: number | null;
+    lokasi_radius_m: number | null;
+  }> = [
     {
       nip_nik: '198704122014032001',
       name: 'dr. Ratna Kusuma Wardani',
       jabatan: 'Dokter Umum Madya',
       unit_poli: 'Poli Umum',
       status_pegawai: 'PNS',
+      jenis_karyawan: 'induk',
+      lokasi_tugas: 'UPT Puskesmas Kebonagung',
+      lokasi_lat: null,
+      lokasi_lng: null,
+      lokasi_radius_m: null,
     },
     {
       nip_nik: '199008192015022003',
       name: 'Siti Aminah, S.Tr.Keb',
-      jabatan: 'Bidan Koordinator',
-      unit_poli: 'KIA & KB',
+      jabatan: 'Bidan Desa',
+      unit_poli: 'Polindes Kebonagung',
       status_pegawai: 'PNS',
+      jenis_karyawan: 'pustu_polindes',
+      lokasi_tugas: 'Polindes Desa Kebonagung',
+      lokasi_lat: -8.2155,
+      lokasi_lng: 111.1292,
+      lokasi_radius_m: 150,
     },
     {
       nip_nik: '199203112019031002',
       name: 'Budi Santoso, S.Kep., Ns',
-      jabatan: 'Perawat Terampil',
-      unit_poli: 'IGD 24 Jam',
+      jabatan: 'Perawat Rawat Inap',
+      unit_poli: 'IGD & Rawat Inap 24 Jam',
       status_pegawai: 'PNS',
+      jenis_karyawan: 'rawat_inap',
+      lokasi_tugas: 'UPT Puskesmas Kebonagung',
+      lokasi_lat: null,
+      lokasi_lng: null,
+      lokasi_radius_m: null,
     },
     {
       nip_nik: '199506252022212004',
@@ -779,6 +1002,11 @@ export function seedDemoData(adminUserId: number): {
       jabatan: 'Apoteker Ahli Pertama',
       unit_poli: 'Farmasi',
       status_pegawai: 'PPPK',
+      jenis_karyawan: 'induk',
+      lokasi_tugas: 'UPT Puskesmas Kebonagung',
+      lokasi_lat: null,
+      lokasi_lng: null,
+      lokasi_radius_m: null,
     },
     {
       nip_nik: '199111042019031005',
@@ -786,13 +1014,23 @@ export function seedDemoData(adminUserId: number): {
       jabatan: 'Pranata Lab Kesehatan',
       unit_poli: 'Laboratorium',
       status_pegawai: 'PNS',
+      jenis_karyawan: 'induk',
+      lokasi_tugas: 'UPT Puskesmas Kebonagung',
+      lokasi_lat: null,
+      lokasi_lng: null,
+      lokasi_radius_m: null,
     },
     {
       nip_nik: '199602142023212007',
       name: 'Nurul Hidayah, S.KM',
-      jabatan: 'Tenaga Promosi Kesehatan',
-      unit_poli: 'Kesling & Promkes',
+      jabatan: 'Perawat Pustu',
+      unit_poli: 'Pustu Ploso',
       status_pegawai: 'PPPK',
+      jenis_karyawan: 'pustu_polindes',
+      lokasi_tugas: 'Pustu Desa Ploso',
+      lokasi_lat: -8.2218,
+      lokasi_lng: 111.1185,
+      lokasi_radius_m: 150,
     },
     {
       nip_nik: '3501051407940002',
@@ -800,13 +1038,23 @@ export function seedDemoData(adminUserId: number): {
       jabatan: 'Pengelola Data Kepegawaian',
       unit_poli: 'Tata Usaha',
       status_pegawai: 'BLUD',
+      jenis_karyawan: 'induk',
+      lokasi_tugas: 'UPT Puskesmas Kebonagung',
+      lokasi_lat: null,
+      lokasi_lng: null,
+      lokasi_radius_m: null,
     },
     {
       nip_nik: '3501055209970001',
       name: 'Rina Wahyuningsih, A.Md.Gz',
-      jabatan: 'Nutrisionis Pelaksana',
-      unit_poli: 'Poli Gizi',
+      jabatan: 'Perawat Rawat Inap',
+      unit_poli: 'Rawat Inap 24 Jam',
       status_pegawai: 'BLUD',
+      jenis_karyawan: 'rawat_inap',
+      lokasi_tugas: 'UPT Puskesmas Kebonagung',
+      lokasi_lat: null,
+      lokasi_lng: null,
+      lokasi_radius_m: null,
     },
     {
       nip_nik: '198905302015021001',
@@ -814,14 +1062,19 @@ export function seedDemoData(adminUserId: number): {
       jabatan: 'Dokter Gigi Muda',
       unit_poli: 'Poli Gigi & Mulut',
       status_pegawai: 'PNS',
+      jenis_karyawan: 'induk',
+      lokasi_tugas: 'UPT Puskesmas Kebonagung',
+      lokasi_lat: null,
+      lokasi_lng: null,
+      lokasi_radius_m: null,
     },
   ];
 
   let seededUsers = 0;
   const insertUser = db.prepare(`
     INSERT OR IGNORE INTO users
-    (nip_nik, name, jabatan, unit_poli, status_pegawai, role, password_hash, is_active, created_at)
-    VALUES (?, ?, ?, ?, ?, 'pegawai', ?, 1, ?)
+    (nip_nik, name, jabatan, unit_poli, status_pegawai, role, jenis_karyawan, lokasi_tugas, lokasi_lat, lokasi_lng, lokasi_radius_m, password_hash, is_active, created_at)
+    VALUES (?, ?, ?, ?, ?, 'pegawai', ?, ?, ?, ?, ?, ?, 1, ?)
   `);
   const backfillNullPw = db.prepare(
     "UPDATE users SET password_hash = ? WHERE id = ? AND role = 'pegawai' AND password_hash IS NULL"
@@ -835,6 +1088,11 @@ export function seedDemoData(adminUserId: number): {
         s.jabatan,
         s.unit_poli,
         s.status_pegawai,
+        s.jenis_karyawan,
+        s.lokasi_tugas,
+        s.lokasi_lat,
+        s.lokasi_lng,
+        s.lokasi_radius_m,
         hashPassword('pkmkba1234'),
         createdAt
       );

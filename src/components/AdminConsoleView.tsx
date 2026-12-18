@@ -1760,6 +1760,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
             </div>
           </div>
         </div>
+        </div>
       )}
 
       {subTab === 'settings' && (

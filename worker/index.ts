@@ -26,6 +26,7 @@ import {
 } from './excel.ts';
 import type {
   ActivityCategory,
+  D1PreparedStatement,
   DailyAttendanceRow,
   DailyStatus,
   EmployeeCategory,
@@ -1861,12 +1862,18 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
           continue;
         }
         const nextRole = existing.id === currentUser.id ? existing.role : cleanRole;
+        const useNipWhere = existing.id < 0;
         statements.push(
           env.DB.prepare(
-            `UPDATE users
-             SET name = ?, jabatan = ?, unit_poli = ?, status_pegawai = ?, role = ?,
-                 jenis_karyawan = ?, lokasi_tugas = ?, lokasi_lat = ?, lokasi_lng = ?, lokasi_radius_m = ?
-             WHERE id = ?`
+            useNipWhere
+              ? `UPDATE users
+                 SET name = ?, jabatan = ?, unit_poli = ?, status_pegawai = ?, role = ?,
+                     jenis_karyawan = ?, lokasi_tugas = ?, lokasi_lat = ?, lokasi_lng = ?, lokasi_radius_m = ?
+                 WHERE nip_nik = ?`
+              : `UPDATE users
+                 SET name = ?, jabatan = ?, unit_poli = ?, status_pegawai = ?, role = ?,
+                     jenis_karyawan = ?, lokasi_tugas = ?, lokasi_lat = ?, lokasi_lng = ?, lokasi_radius_m = ?
+                 WHERE id = ?`
           ).bind(
             cleanName,
             cleanJabatan,
@@ -1878,16 +1885,17 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
             cleanLokasiLat,
             cleanLokasiLng,
             cleanLokasiRadius,
-            existing.id
+            useNipWhere ? cleanNip : existing.id
           )
         );
         if (rawPass !== '') {
           const pwHash = await hashPassword(rawPass);
           statements.push(
-            env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(
-              pwHash,
-              existing.id
-            )
+            env.DB.prepare(
+              useNipWhere
+                ? 'UPDATE users SET password_hash = ? WHERE nip_nik = ?'
+                : 'UPDATE users SET password_hash = ? WHERE id = ?'
+            ).bind(pwHash, useNipWhere ? cleanNip : existing.id)
           );
         }
         updated++;

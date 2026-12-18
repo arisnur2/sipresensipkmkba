@@ -396,7 +396,7 @@ function resolveFirstSheetPath(files: Map<string, string>): string {
       const matched = rels.find((el) => el.getAttribute('Id') === rId);
       const target = matched?.getAttribute('Target');
       if (target) {
-        const cleanTarget = target.replace(/^\/+/, '');
+        const cleanTarget = target.replace(/^(\.\.\/|\/)+/, '');
         return cleanTarget.startsWith('xl/') ? cleanTarget : `xl/${cleanTarget}`;
       }
     }

@@ -153,18 +153,20 @@ export default function App() {
 
   if (!user) {
     return (
-      <LoginView
-        needsSetup={needsSetup}
-        bootError={bootError}
-        puskesmasName={puskesmasInfo.name}
-        puskesmasAddress={puskesmasInfo.address}
-        onAuthenticated={(loggedUser) => {
-          setNeedsSetup(false);
-          setBootError(null);
-          setUser(loggedUser);
-          setActiveTab(loggedUser.role === 'admin' ? 'admin' : 'daily');
-        }}
-      />
+      <MotionConfig reducedMotion="user">
+        <LoginView
+          needsSetup={needsSetup}
+          bootError={bootError}
+          puskesmasName={puskesmasInfo.name}
+          puskesmasAddress={puskesmasInfo.address}
+          onAuthenticated={(loggedUser) => {
+            setNeedsSetup(false);
+            setBootError(null);
+            setUser(loggedUser);
+            setActiveTab(loggedUser.role === 'admin' ? 'admin' : 'daily');
+          }}
+        />
+      </MotionConfig>
     );
   }
 

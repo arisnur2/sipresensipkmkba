@@ -1980,6 +1980,7 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
 
     const body = await readJson(request);
     const {
+      nip_nik,
       name,
       jabatan,
       unit_poli,
@@ -1993,6 +1994,60 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
       lokasi_lng,
       lokasi_radius_m,
     } = body;
+
+    let nextNip = target.nip_nik;
+    if (nip_nik !== undefined) {
+      const cleanNip = typeof nip_nik === 'string' ? nip_nik.trim() : '';
+      if (cleanNip.length < 5 || cleanNip.length > 32) {
+        return json({ error: 'NIP / NIK harus 5–32 karakter.' }, 400);
+      }
+      if (cleanNip !== target.nip_nik) {
+        const dup = await env.DB.prepare(
+          'SELECT id FROM users WHERE nip_nik = ? AND id != ?'
+        )
+          .bind(cleanNip, id)
+          .first<{ id: number }>();
+        if (dup) {
+          return json(
+            { error: 'NIP / NIK tersebut sudah digunakan pegawai lain.' },
+            409
+          );
+        }
+        nextNip = cleanNip;
+      }
+    }
+
+    let nextName = target.name;
+    if (name !== undefined) {
+      const cleanName = typeof name === 'string' ? name.trim().slice(0, 120) : '';
+      if (cleanName.length < 3) {
+        return json({ error: 'Nama lengkap minimal 3 karakter.' }, 400);
+      }
+      nextName = cleanName;
+    }
+
+    let nextJabatan = target.jabatan;
+    if (jabatan !== undefined) {
+      const cleanJabatan = typeof jabatan === 'string' ? jabatan.trim().slice(0, 120) : '';
+      if (!cleanJabatan) {
+        return json({ error: 'Jabatan wajib diisi.' }, 400);
+      }
+      nextJabatan = cleanJabatan;
+    }
+
+    let nextUnit = target.unit_poli;
+    if (unit_poli !== undefined) {
+      const cleanUnit = typeof unit_poli === 'string' ? unit_poli.trim().slice(0, 120) : '';
+      if (!cleanUnit) {
+        return json({ error: 'Unit / Poli wajib diisi.' }, 400);
+      }
+      nextUnit = cleanUnit;
+    }
+
+    const nextStatusPeg =
+      typeof status_pegawai === 'string' && status_pegawai.trim()
+        ? status_pegawai.trim().slice(0, 40)
+        : target.status_pegawai;
 
     if (new_password !== undefined && new_password !== '') {
       if (typeof new_password !== 'string' || new_password.length < 6) {
@@ -2068,19 +2123,16 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
 
     await env.DB.prepare(
       `UPDATE users
-       SET name = ?, jabatan = ?, unit_poli = ?, status_pegawai = ?, role = ?, is_active = ?,
+       SET nip_nik = ?, name = ?, jabatan = ?, unit_poli = ?, status_pegawai = ?, role = ?, is_active = ?,
            jenis_karyawan = ?, lokasi_tugas = ?, lokasi_lat = ?, lokasi_lng = ?, lokasi_radius_m = ?
        WHERE id = ?`
     )
       .bind(
-        typeof name === 'string' && name.trim() ? name.trim() : target.name,
-        typeof jabatan === 'string' && jabatan.trim() ? jabatan.trim() : target.jabatan,
-        typeof unit_poli === 'string' && unit_poli.trim()
-          ? unit_poli.trim()
-          : target.unit_poli,
-        typeof status_pegawai === 'string' && status_pegawai.trim()
-          ? status_pegawai.trim()
-          : target.status_pegawai,
+        nextNip,
+        nextName,
+        nextJabatan,
+        nextUnit,
+        nextStatusPeg,
         nextRole,
         nextActive,
         nextJenis,

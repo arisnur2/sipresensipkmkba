@@ -1933,6 +1933,7 @@ async function startServer() {
       }
 
       const {
+        nip_nik,
         name,
         jabatan,
         unit_poli,
@@ -1946,6 +1947,60 @@ async function startServer() {
         lokasi_lng,
         lokasi_radius_m,
       } = req.body || {};
+
+      let nextNip = target.nip_nik;
+      if (nip_nik !== undefined) {
+        const cleanNip = typeof nip_nik === 'string' ? nip_nik.trim() : '';
+        if (cleanNip.length < 5 || cleanNip.length > 32) {
+          res.status(400).json({ error: 'NIP / NIK harus 5–32 karakter.' });
+          return;
+        }
+        if (cleanNip !== target.nip_nik) {
+          const dup = db
+            .prepare('SELECT id FROM users WHERE nip_nik = ? AND id != ?')
+            .get(cleanNip, id) as { id: number } | undefined;
+          if (dup) {
+            res.status(409).json({ error: 'NIP / NIK tersebut sudah digunakan pegawai lain.' });
+            return;
+          }
+          nextNip = cleanNip;
+        }
+      }
+
+      let nextName = target.name;
+      if (name !== undefined) {
+        const cleanName = typeof name === 'string' ? name.trim().slice(0, 120) : '';
+        if (cleanName.length < 3) {
+          res.status(400).json({ error: 'Nama lengkap minimal 3 karakter.' });
+          return;
+        }
+        nextName = cleanName;
+      }
+
+      let nextJabatan = target.jabatan;
+      if (jabatan !== undefined) {
+        const cleanJabatan = typeof jabatan === 'string' ? jabatan.trim().slice(0, 120) : '';
+        if (!cleanJabatan) {
+          res.status(400).json({ error: 'Jabatan wajib diisi.' });
+          return;
+        }
+        nextJabatan = cleanJabatan;
+      }
+
+      let nextUnit = target.unit_poli;
+      if (unit_poli !== undefined) {
+        const cleanUnit = typeof unit_poli === 'string' ? unit_poli.trim().slice(0, 120) : '';
+        if (!cleanUnit) {
+          res.status(400).json({ error: 'Unit / Poli wajib diisi.' });
+          return;
+        }
+        nextUnit = cleanUnit;
+      }
+
+      const nextStatusPeg =
+        typeof status_pegawai === 'string' && status_pegawai.trim()
+          ? status_pegawai.trim().slice(0, 40)
+          : target.status_pegawai;
 
       if (new_password !== undefined && new_password !== '') {
         if (typeof new_password !== 'string' || new_password.length < 6) {
@@ -2017,18 +2072,15 @@ async function startServer() {
 
       db.prepare(
         `UPDATE users
-         SET name = ?, jabatan = ?, unit_poli = ?, status_pegawai = ?, role = ?, is_active = ?,
+         SET nip_nik = ?, name = ?, jabatan = ?, unit_poli = ?, status_pegawai = ?, role = ?, is_active = ?,
              jenis_karyawan = ?, lokasi_tugas = ?, lokasi_lat = ?, lokasi_lng = ?, lokasi_radius_m = ?
          WHERE id = ?`
       ).run(
-        typeof name === 'string' && name.trim() ? name.trim() : target.name,
-        typeof jabatan === 'string' && jabatan.trim() ? jabatan.trim() : target.jabatan,
-        typeof unit_poli === 'string' && unit_poli.trim()
-          ? unit_poli.trim()
-          : target.unit_poli,
-        typeof status_pegawai === 'string' && status_pegawai.trim()
-          ? status_pegawai.trim()
-          : target.status_pegawai,
+        nextNip,
+        nextName,
+        nextJabatan,
+        nextUnit,
+        nextStatusPeg,
         nextRole,
         nextActive,
         nextJenis,

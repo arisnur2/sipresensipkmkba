@@ -5,7 +5,6 @@ import {
   Download,
   FileSpreadsheet,
   KeyRound,
-  MapPin,
   Pencil,
   Plus,
   Trash2,
@@ -171,13 +170,20 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   const [resetTarget, setResetTarget] = useState<SafeUser | null>(null);
   const [resetPassValue, setResetPassValue] = useState('');
 
-  // Edit category & location inline target
+  // Edit biodata, category & location inline target
   const [editLocTarget, setEditLocTarget] = useState<SafeUser | null>(null);
+  const [editNip, setEditNip] = useState('');
+  const [editName, setEditName] = useState('');
+  const [editJabatan, setEditJabatan] = useState('');
+  const [editUnit, setEditUnit] = useState('');
+  const [editStatusPeg, setEditStatusPeg] = useState('PNS');
+  const [editRole, setEditRole] = useState<'pegawai' | 'admin'>('pegawai');
   const [editJenis, setEditJenis] = useState<EmployeeCategory>('induk');
   const [editLokasiTugas, setEditLokasiTugas] = useState('');
   const [editLokasiLat, setEditLokasiLat] = useState('');
   const [editLokasiLng, setEditLokasiLng] = useState('');
   const [editLokasiRadius, setEditLokasiRadius] = useState('100');
+  const [editSaving, setEditSaving] = useState(false);
 
   // Bulk Excel/CSV download & upload state
   const bulkInputRef = useRef<HTMLInputElement | null>(null);
@@ -375,9 +381,15 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     }
   };
 
-  const openEditLocation = (u: SafeUser) => {
+  const openEditBiodata = (u: SafeUser) => {
     setResetTarget(null);
     setEditLocTarget(u);
+    setEditNip(u.nip_nik);
+    setEditName(u.name);
+    setEditJabatan(u.jabatan);
+    setEditUnit(u.unit_poli);
+    setEditStatusPeg(u.status_pegawai || 'PNS');
+    setEditRole(u.role);
     setEditJenis(u.jenis_karyawan);
     setEditLokasiTugas(
       u.jenis_karyawan === 'pustu_polindes'
@@ -386,7 +398,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     );
     setEditLokasiLat(u.lokasi_lat !== null ? String(u.lokasi_lat) : '');
     setEditLokasiLng(u.lokasi_lng !== null ? String(u.lokasi_lng) : '');
-    setEditLokasiRadius(u.lokasi_radius_m ? String(u.lokasi_radius_m) : '100');
+    setEditLokasiRadius(u.lokasi_radius_m ? String(u.lokasi_radius_m) : '150');
     setUserMsg(null);
   };
 
@@ -402,12 +414,19 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     }
   };
 
-  const handleSaveUserLocation = async (e: React.FormEvent) => {
+  const handleSaveUserBiodata = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editLocTarget) return;
     setUserMsg(null);
+    setEditSaving(true);
     try {
       const payload: Record<string, unknown> = {
+        nip_nik: editNip.trim(),
+        name: editName.trim(),
+        jabatan: editJabatan.trim(),
+        unit_poli: editUnit.trim(),
+        status_pegawai: editStatusPeg.trim() || 'PNS',
+        role: editLocTarget.id === currentUser.id ? editLocTarget.role : editRole,
         jenis_karyawan: editJenis,
       };
       if (editJenis === 'pustu_polindes') {
@@ -415,7 +434,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
         payload.lokasi_lat = editLokasiLat === '' ? null : Number(editLokasiLat);
         payload.lokasi_lng = editLokasiLng === '' ? null : Number(editLokasiLng);
         payload.lokasi_radius_m =
-          editLokasiRadius === '' ? 100 : Number(editLokasiRadius);
+          editLokasiRadius === '' ? 150 : Number(editLokasiRadius);
       } else {
         payload.lokasi_tugas = settings.puskesmas_name;
         payload.lokasi_lat = null;
@@ -428,15 +447,17 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
         body: JSON.stringify(payload),
       });
       setUserMsg(
-        `Kategori & lokasi tugas untuk ${editLocTarget.name} berhasil diperbarui.`
+        `Biodata dan lokasi tugas untuk ${editName.trim() || editLocTarget.name} berhasil diperbarui.`
       );
       setEditLocTarget(null);
       await loadUsers();
       onDataChanged();
     } catch (err) {
       setUserMsg(
-        err instanceof Error ? err.message : 'Gagal memperbarui lokasi pegawai.'
+        err instanceof Error ? err.message : 'Gagal memperbarui biodata pegawai.'
       );
+    } finally {
+      setEditSaving(false);
     }
   };
 
@@ -1540,18 +1561,23 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
 
             {editLocTarget && (
               <form
-                onSubmit={handleSaveUserLocation}
-                className="p-4 bg-emerald-50/50 border-b border-emerald-200 space-y-3"
+                onSubmit={handleSaveUserBiodata}
+                className="p-5 bg-emerald-50/40 border-b border-emerald-200 space-y-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-slate-900">
-                    Ubah Jenis &amp; Lokasi GPS: {editLocTarget.name} ({editLocTarget.nip_nik})
-                  </span>
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900">
+                      Edit Biodata Pegawai
+                    </h4>
+                    <p className="text-xs text-slate-600">
+                      Perbarui identitas, jabatan, unit kerja, status kepegawaian, serta kategori &amp; lokasi GPS tugas.
+                    </p>
+                  </div>
                   {editJenis === 'pustu_polindes' && (
                     <button
                       type="button"
                       onClick={handleUseCurrentGpsForEditUser}
-                      className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1 cursor-pointer"
+                      className="h-9 px-3 rounded-lg border border-emerald-200 bg-white hover:bg-emerald-50 text-xs font-semibold text-emerald-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <Compass className="w-3.5 h-3.5" />
                       <span>Salin GPS Saat Ini</span>
@@ -1559,12 +1585,128 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    <label
+                      htmlFor="edit-user-nip"
+                      className="block text-[11px] font-semibold text-slate-700 mb-1"
+                    >
+                      NIP / NIK
+                    </label>
+                    <input
+                      id="edit-user-nip"
+                      type="text"
+                      required
+                      minLength={5}
+                      maxLength={32}
+                      value={editNip}
+                      onChange={(e) => setEditNip(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 text-xs font-mono tabular-nums bg-white"
+                    />
+                  </div>
+                  <div className="lg:col-span-2">
+                    <label
+                      htmlFor="edit-user-name"
+                      className="block text-[11px] font-semibold text-slate-700 mb-1"
+                    >
+                      Nama Lengkap &amp; Gelar
+                    </label>
+                    <input
+                      id="edit-user-name"
+                      type="text"
+                      required
+                      minLength={3}
+                      maxLength={120}
+                      value={editName}
+                      onChange={(e) => setEditName(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 text-xs bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="edit-user-jabatan"
+                      className="block text-[11px] font-semibold text-slate-700 mb-1"
+                    >
+                      Jabatan
+                    </label>
+                    <input
+                      id="edit-user-jabatan"
+                      type="text"
+                      required
+                      maxLength={120}
+                      value={editJabatan}
+                      onChange={(e) => setEditJabatan(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 text-xs bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="edit-user-unit"
+                      className="block text-[11px] font-semibold text-slate-700 mb-1"
+                    >
+                      Unit / Poli
+                    </label>
+                    <input
+                      id="edit-user-unit"
+                      type="text"
+                      required
+                      maxLength={120}
+                      value={editUnit}
+                      onChange={(e) => setEditUnit(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 text-xs bg-white"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label
+                        htmlFor="edit-user-status"
+                        className="block text-[11px] font-semibold text-slate-700 mb-1"
+                      >
+                        Status
+                      </label>
+                      <select
+                        id="edit-user-status"
+                        value={editStatusPeg}
+                        onChange={(e) => setEditStatusPeg(e.target.value)}
+                        className="w-full h-9 px-2 rounded-lg border border-slate-300 text-xs bg-white"
+                      >
+                        <option value="PNS">PNS</option>
+                        <option value="PPPK">PPPK</option>
+                        <option value="BLUD">BLUD</option>
+                        <option value="Honorer">Honorer</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="edit-user-role"
+                        className="block text-[11px] font-semibold text-slate-700 mb-1"
+                      >
+                        Level Akses
+                      </label>
+                      <select
+                        id="edit-user-role"
+                        disabled={editLocTarget.id === currentUser.id}
+                        value={editRole}
+                        onChange={(e) => setEditRole(e.target.value as 'pegawai' | 'admin')}
+                        className="w-full h-9 px-2 rounded-lg border border-slate-300 text-xs bg-white disabled:opacity-60"
+                      >
+                        <option value="pegawai">Pegawai</option>
+                        <option value="admin">Admin</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-emerald-200/70 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label
+                      htmlFor="edit-user-jenis"
+                      className="block text-[11px] font-semibold text-slate-700 mb-1"
+                    >
                       Jenis Karyawan
                     </label>
                     <select
+                      id="edit-user-jenis"
                       value={editJenis}
                       onChange={(e) => setEditJenis(e.target.value as EmployeeCategory)}
                       className="w-full h-9 px-2.5 rounded-lg border border-slate-300 text-xs bg-white"
@@ -1576,10 +1718,14 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                   </div>
                   {editJenis === 'pustu_polindes' ? (
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      <label
+                        htmlFor="edit-user-lokasi-nama"
+                        className="block text-[11px] font-semibold text-slate-700 mb-1"
+                      >
                         Nama Pustu / Polindes Desa
                       </label>
                       <input
+                        id="edit-user-lokasi-nama"
                         type="text"
                         required
                         value={editLokasiTugas}
@@ -1598,10 +1744,14 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                 {editJenis === 'pustu_polindes' && (
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      <label
+                        htmlFor="edit-user-lat"
+                        className="block text-[11px] font-semibold text-slate-700 mb-1"
+                      >
                         Latitude Gedung Desa
                       </label>
                       <input
+                        id="edit-user-lat"
                         type="number"
                         step="any"
                         required
@@ -1611,10 +1761,14 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      <label
+                        htmlFor="edit-user-lng"
+                        className="block text-[11px] font-semibold text-slate-700 mb-1"
+                      >
                         Longitude Gedung Desa
                       </label>
                       <input
+                        id="edit-user-lng"
                         type="number"
                         step="any"
                         required
@@ -1624,10 +1778,14 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      <label
+                        htmlFor="edit-user-radius"
+                        className="block text-[11px] font-semibold text-slate-700 mb-1"
+                      >
                         Radius GPS (meter)
                       </label>
                       <input
+                        id="edit-user-radius"
                         type="number"
                         min={25}
                         max={2000}
@@ -1643,15 +1801,16 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setEditLocTarget(null)}
-                    className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs text-slate-700 cursor-pointer"
+                    className="h-9 px-3.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     Batal
                   </button>
                   <button
                     type="submit"
-                    className="h-9 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer"
+                    disabled={editSaving}
+                    className="h-9 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    Simpan Lokasi
+                    {editSaving ? 'Menyimpan...' : 'Simpan Biodata'}
                   </button>
                 </div>
               </form>
@@ -1674,7 +1833,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                       <td className="py-2.5 px-4">
                         <p className="font-semibold text-slate-900">{u.name}</p>
                         <p className="font-mono tabular-nums text-slate-500">
-                          {u.nip_nik} · {u.unit_poli} ({u.status_pegawai})
+                          {u.nip_nik} · {u.jabatan} · {u.unit_poli} ({u.status_pegawai})
                         </p>
                       </td>
                       <td className="py-2.5 px-3 text-slate-700">
@@ -1716,11 +1875,11 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                       <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-2">
                         <button
                           type="button"
-                          onClick={() => openEditLocation(u)}
+                          onClick={() => openEditBiodata(u)}
                           className="inline-flex items-center gap-1 font-semibold text-sky-700 hover:text-sky-800 cursor-pointer"
                         >
-                          <MapPin className="w-3.5 h-3.5" />
-                          <span>Edit Lokasi</span>
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Edit Biodata</span>
                         </button>
                         <button
                           type="button"

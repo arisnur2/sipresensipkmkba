@@ -21,6 +21,7 @@ export async function apiFetch<T>(
   }
 
   const res = await fetch(url, {
+    cache: 'no-store',
     ...options,
     headers,
   });

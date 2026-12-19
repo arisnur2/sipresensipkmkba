@@ -1606,7 +1606,7 @@ async function startServer() {
     requireAdmin,
     (_req: AuthenticatedRequest, res: Response) => {
       const rows = db
-        .prepare('SELECT * FROM users ORDER BY role ASC, name ASC')
+        .prepare('SELECT * FROM users ORDER BY role ASC, name COLLATE NOCASE ASC')
         .all() as UserRow[];
       res.json({ users: rows.map(toSafeUser) });
     }
@@ -1797,8 +1797,8 @@ async function startServer() {
                 ? raw.user_id.trim()
                 : '';
           const cleanName = typeof raw?.name === 'string' ? raw.name.trim() : '';
-          const cleanJabatan = typeof raw?.jabatan === 'string' ? raw.jabatan.trim() : '';
-          const cleanUnit = typeof raw?.unit_poli === 'string' ? raw.unit_poli.trim() : '';
+          const rawJabatan = typeof raw?.jabatan === 'string' ? raw.jabatan.trim() : '';
+          const rawUnit = typeof raw?.unit_poli === 'string' ? raw.unit_poli.trim() : '';
           const cleanStatus =
             typeof raw?.status_pegawai === 'string' && raw.status_pegawai.trim()
               ? raw.status_pegawai.trim()
@@ -1806,13 +1806,23 @@ async function startServer() {
           const cleanRole: UserRole = raw?.role === 'admin' ? 'admin' : 'pegawai';
           const cleanJenis: EmployeeCategory = normalizeEmployeeCategory(raw?.jenis_karyawan);
           const rawPass = typeof raw?.password === 'string' ? raw.password : '';
+          const cleanJabatan = rawJabatan || 'Pegawai Puskesmas';
+          const rawLokasiTugas =
+            typeof raw?.lokasi_tugas === 'string' && raw.lokasi_tugas.trim()
+              ? raw.lokasi_tugas.trim().slice(0, 120)
+              : '';
+          const cleanUnit =
+            rawUnit ||
+            (cleanJenis === 'pustu_polindes' && rawLokasiTugas
+              ? rawLokasiTugas
+              : 'UPT Puskesmas Kebonagung');
 
           if (cleanNip.length < 3 || cleanNip.length > 32) {
             failed.push({ rowNumber: rowNum, nip_nik: cleanNip, error: 'User ID harus 3–32 karakter.' });
             return;
           }
-          if (cleanName.length < 3 || !cleanJabatan || !cleanUnit) {
-            failed.push({ rowNumber: rowNum, nip_nik: cleanNip, error: 'Nama, Jabatan, dan Unit/Poli wajib diisi.' });
+          if (cleanName.length < 3) {
+            failed.push({ rowNumber: rowNum, nip_nik: cleanNip, error: 'Nama pegawai minimal 3 karakter.' });
             return;
           }
           if (rawPass !== '' && rawPass.length < 6) {
@@ -1821,11 +1831,8 @@ async function startServer() {
           }
 
           let cleanLokasiTugas =
-            typeof raw?.lokasi_tugas === 'string' && raw.lokasi_tugas.trim()
-              ? raw.lokasi_tugas.trim().slice(0, 120)
-              : cleanJenis === 'pustu_polindes'
-                ? cleanUnit
-                : 'UPT Puskesmas Kebonagung';
+            rawLokasiTugas ||
+            (cleanJenis === 'pustu_polindes' ? cleanUnit : 'UPT Puskesmas Kebonagung');
           let cleanLokasiLat: number | null = null;
           let cleanLokasiLng: number | null = null;
           let cleanLokasiRadius: number | null = null;

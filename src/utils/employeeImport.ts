@@ -15,6 +15,7 @@ export interface ParsedEmployeeRow {
   lokasi_radius_m: number | null;
   password: string;
   errors: string[];
+  warnings?: string[];
 }
 
 export interface ParsedEmployeeFile {
@@ -23,7 +24,7 @@ export interface ParsedEmployeeFile {
   errorCount: number;
 }
 
-const HEADER_ALIASES: Record<string, keyof Omit<ParsedEmployeeRow, 'rowNumber' | 'errors'>> = {
+const HEADER_ALIASES: Record<string, keyof Omit<ParsedEmployeeRow, 'rowNumber' | 'errors' | 'warnings'>> = {
   nip_nik: 'nip_nik',
   nipnik: 'nip_nik',
   nip: 'nip_nik',
@@ -32,6 +33,9 @@ const HEADER_ALIASES: Record<string, keyof Omit<ParsedEmployeeRow, 'rowNumber' |
   user_id: 'nip_nik',
   userid: 'nip_nik',
   id_pegawai: 'nip_nik',
+  id_user: 'nip_nik',
+  no_pegawai: 'nip_nik',
+  kode_pegawai: 'nip_nik',
   'user_id/nip': 'nip_nik',
   'user_id/nip/nik': 'nip_nik',
   'nip/nik/user_id': 'nip_nik',
@@ -39,9 +43,17 @@ const HEADER_ALIASES: Record<string, keyof Omit<ParsedEmployeeRow, 'rowNumber' |
   nama: 'name',
   nama_pegawai: 'name',
   nama_lengkap: 'name',
+  nama_staf: 'name',
+  pegawai: 'name',
   jabatan: 'jabatan',
+  jabatan_pegawai: 'jabatan',
+  posisi: 'jabatan',
   unit_poli: 'unit_poli',
   unit: 'unit_poli',
+  unit_kerja: 'unit_poli',
+  ruangan: 'unit_poli',
+  bagian: 'unit_poli',
+  tempat_tugas: 'unit_poli',
   poli: 'unit_poli',
   'unit/poli': 'unit_poli',
   status_pegawai: 'status_pegawai',
@@ -119,9 +131,9 @@ function buildValidatedRows(matrix: string[][]): ParsedEmployeeFile {
     return { rows: [], validCount: 0, errorCount: 0 };
   }
 
-  // Locate header row (first row containing nip_nik / nip / nik or nama)
+  // Locate header row (first row containing user_id / nip_nik / nip / nik or nama)
   let headerIdx = 0;
-  for (let i = 0; i < Math.min(nonEmptyRows.length, 8); i++) {
+  for (let i = 0; i < Math.min(nonEmptyRows.length, 15); i++) {
     const mapped = nonEmptyRows[i].map((c) => HEADER_ALIASES[normalizeHeaderKey(c)]);
     if (mapped.includes('nip_nik') || mapped.includes('name')) {
       headerIdx = i;
@@ -130,7 +142,7 @@ function buildValidatedRows(matrix: string[][]): ParsedEmployeeFile {
   }
 
   const headerCells = nonEmptyRows[headerIdx];
-  const colMap = new Map<number, keyof Omit<ParsedEmployeeRow, 'rowNumber' | 'errors'>>();
+  const colMap = new Map<number, keyof Omit<ParsedEmployeeRow, 'rowNumber' | 'errors' | 'warnings'>>();
   headerCells.forEach((h, idx) => {
     const key = HEADER_ALIASES[normalizeHeaderKey(h)];
     if (key) colMap.set(idx, key);
@@ -153,14 +165,15 @@ function buildValidatedRows(matrix: string[][]): ParsedEmployeeFile {
 
     const nip = rowObj.nip_nik || '';
     const name = rowObj.name || '';
-    const jabatan = rowObj.jabatan || '';
-    const unitPoli = rowObj.unit_poli || '';
+    const rawJabatan = rowObj.jabatan || '';
+    const rawUnitPoli = rowObj.unit_poli || '';
     const statusPeg = rowObj.status_pegawai || 'PNS';
     const role = normalizeRole(rowObj.role || 'pegawai');
     const jenis = normalizeCategory(rowObj.jenis_karyawan || 'induk');
     const password = rowObj.password || '';
 
     const errors: string[] = [];
+    const warnings: string[] = [];
     if (nip.length < 3 || nip.length > 32) {
       errors.push('User ID harus 3–32 karakter');
     }
@@ -170,23 +183,26 @@ function buildValidatedRows(matrix: string[][]): ParsedEmployeeFile {
     if (name.length < 3) {
       errors.push('Nama minimal 3 karakter');
     }
-    if (!jabatan) {
-      errors.push('Jabatan wajib diisi');
-    }
-    if (!unitPoli) {
-      errors.push('Unit/Poli wajib diisi');
+    const jabatan = rawJabatan || 'Pegawai Puskesmas';
+    if (!rawJabatan) {
+      warnings.push('Jabatan diisi default');
     }
     if (password !== '' && password.length < 6) {
       errors.push('Password minimal 6 karakter');
     }
 
     let lokasiTugas = rowObj.lokasi_tugas || '';
+    let unitPoli = rawUnitPoli;
     let lokasiLat: number | null = null;
     let lokasiLng: number | null = null;
     let lokasiRadius: number | null = null;
 
     if (jenis === 'pustu_polindes') {
       if (!lokasiTugas) lokasiTugas = unitPoli || 'Pustu / Polindes Desa';
+      if (!unitPoli) {
+        unitPoli = lokasiTugas;
+        warnings.push('Unit diisi dari lokasi tugas');
+      }
       const parsedLat = parseFlexibleNumber(rowObj.lokasi_lat || '');
       const parsedLng = parseFlexibleNumber(rowObj.lokasi_lng || '');
       if (
@@ -211,6 +227,10 @@ function buildValidatedRows(matrix: string[][]): ParsedEmployeeFile {
           : 150;
     } else {
       lokasiTugas = 'UPT Puskesmas Kebonagung';
+      if (!unitPoli) {
+        unitPoli = 'UPT Puskesmas Kebonagung';
+        warnings.push('Unit diisi default');
+      }
     }
 
     parsedRows.push({
@@ -228,6 +248,7 @@ function buildValidatedRows(matrix: string[][]): ParsedEmployeeFile {
       lokasi_radius_m: lokasiRadius,
       password,
       errors,
+      warnings,
     });
   }
 
@@ -244,7 +265,13 @@ function parseCsvMatrix(text: string): string[][] {
   const firstLine = cleanText.split(/\r?\n/, 1)[0] || '';
   const semiCount = (firstLine.match(/;/g) || []).length;
   const commaCount = (firstLine.match(/,/g) || []).length;
-  const delimiter = semiCount > commaCount ? ';' : ',';
+  const tabCount = (firstLine.match(/\t/g) || []).length;
+  const delimiter =
+    tabCount > semiCount && tabCount > commaCount
+      ? '\t'
+      : semiCount > commaCount
+        ? ';'
+        : ',';
 
   const rows: string[][] = [];
   let row: string[] = [];
@@ -402,14 +429,26 @@ function colLettersToZeroIndex(ref: string): number {
   return Math.max(0, col - 1);
 }
 
+function extractCleanText(parent: Element): string {
+  const tList = getElementsByLocalName(parent, 't');
+  return tList
+    .filter((t) => {
+      let cur: Element | null = t.parentElement;
+      while (cur && cur !== parent) {
+        if ((cur.localName || cur.tagName).toLowerCase() === 'rph') return false;
+        cur = cur.parentElement;
+      }
+      return true;
+    })
+    .map((t) => t.textContent || '')
+    .join('');
+}
+
 function parseSharedStrings(xml: string | undefined): string[] {
   if (!xml) return [];
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
   const siList = getElementsByLocalName(doc, 'si');
-  return siList.map((si) => {
-    const tList = getElementsByLocalName(si, 't');
-    return tList.map((t) => t.textContent || '').join('');
-  });
+  return siList.map((si) => extractCleanText(si));
 }
 
 function resolveFirstSheetPath(files: Map<string, string>): string {
@@ -466,8 +505,7 @@ function parseWorksheetMatrix(sheetXml: string, sharedStrings: string[]): string
       let value = '';
 
       if (type === 'inlineStr') {
-        const tEls = getElementsByLocalName(c, 't');
-        value = tEls.map((t) => t.textContent || '').join('');
+        value = extractCleanText(c);
       } else {
         const vEl = getElementsByLocalName(c, 'v')[0];
         const rawVal = vEl?.textContent || '';

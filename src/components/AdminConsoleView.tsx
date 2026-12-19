@@ -187,6 +187,10 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
 
   // Bulk Excel/CSV download & upload state
   const bulkInputRef = useRef<HTMLInputElement | null>(null);
+  const bulkPreviewRef = useRef<HTMLDivElement | null>(null);
+  const userTableRef = useRef<HTMLDivElement | null>(null);
+  const [userSearch, setUserSearch] = useState('');
+  const [recentUploadNips, setRecentUploadNips] = useState<Set<string>>(() => new Set());
   const [bulkFileName, setBulkFileName] = useState('');
   const [bulkParsed, setBulkParsed] = useState<ParsedEmployeeFile | null>(null);
   const [bulkMode, setBulkMode] = useState<'upsert' | 'skip_existing'>('upsert');
@@ -198,6 +202,19 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   } | null>(null);
 
   const existingNipSet = useMemo(() => new Set(users.map((u) => u.nip_nik)), [users]);
+
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return users;
+    return users.filter(
+      (u) =>
+        u.name.toLowerCase().includes(q) ||
+        u.nip_nik.toLowerCase().includes(q) ||
+        u.jabatan.toLowerCase().includes(q) ||
+        u.unit_poli.toLowerCase().includes(q) ||
+        u.lokasi_tugas.toLowerCase().includes(q)
+    );
+  }, [users, userSearch]);
 
   const bulkPreview = useMemo(() => {
     if (!bulkParsed) return null;
@@ -524,6 +541,9 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
       }
       setBulkFileName(file.name);
       setBulkParsed(parsed);
+      setTimeout(() => {
+        bulkPreviewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 60);
     } catch (err) {
       setBulkParsed(null);
       setBulkFileName('');
@@ -597,10 +617,22 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
         type: res.failed.length > 0 && res.inserted === 0 && res.updated === 0 ? 'error' : 'success',
         text: `${res.message}${detail}`,
       });
+      if (res.inserted > 0 || res.updated > 0) {
+        const failedSet = new Set(res.failed.map((f) => f.nip_nik));
+        setRecentUploadNips(
+          new Set(validRows.map((r) => r.nip_nik).filter((n) => !failedSet.has(n)))
+        );
+        setUserSearch('');
+      }
       setBulkParsed(null);
       setBulkFileName('');
       await loadUsers();
       onDataChanged();
+      if (res.inserted > 0 || res.updated > 0) {
+        setTimeout(() => {
+          userTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 80);
+      }
     } catch (err) {
       setBulkMsg({
         type: 'error',
@@ -1164,7 +1196,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                 <input
                   ref={bulkInputRef}
                   type="file"
-                  accept=".xlsx,.csv"
+                  accept=".xlsx,.csv,.tsv,.txt"
                   onChange={handleBulkFileSelect}
                   className="hidden"
                 />
@@ -1192,7 +1224,20 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
             )}
 
             {bulkParsed && bulkPreview && (
-              <div className="pt-4 border-t border-slate-200 space-y-3">
+              <div ref={bulkPreviewRef} className="pt-4 border-t border-slate-200 space-y-3">
+                <p className="text-xs font-medium text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                  <strong>Langkah 2 dari 2:</strong> Data belum tersimpan ke Daftar Pegawai. Periksa pratinjau di bawah, lalu klik tombol hijau{' '}
+                  <strong>
+                    {bulkMode === 'skip_existing'
+                      ? `Tambah ${bulkPreview.newCount} Pegawai Baru`
+                      : bulkPreview.newCount > 0 && bulkPreview.existingCount > 0
+                        ? `Tambah ${bulkPreview.newCount} & Perbarui ${bulkPreview.existingCount}`
+                        : bulkPreview.newCount > 0
+                          ? `Tambah ${bulkPreview.newCount} Pegawai Baru`
+                          : `Perbarui ${bulkPreview.existingCount} Pegawai`}
+                  </strong>{' '}
+                  untuk menyimpannya.
+                </p>
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="font-semibold text-slate-900">{bulkFileName}</span>
@@ -1323,22 +1368,36 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                                 </span>
                               )}
                               {rowStatus === 'new' && (
-                                <span className="font-semibold text-emerald-700">
-                                  Valid · Tambah Baru
-                                </span>
+                                <div className="space-y-0.5">
+                                  <span className="block font-semibold text-emerald-700">
+                                    Valid · Tambah Baru
+                                  </span>
+                                  {r.warnings && r.warnings.length > 0 && (
+                                    <span className="block text-[11px] text-amber-700">
+                                      {r.warnings.join(', ')}
+                                    </span>
+                                  )}
+                                </div>
                               )}
                               {rowStatus === 'existing' && (
-                                <span
-                                  className={
-                                    bulkMode === 'upsert'
-                                      ? 'font-semibold text-amber-700'
-                                      : 'font-medium text-slate-500'
-                                  }
-                                >
-                                  {bulkMode === 'upsert'
-                                    ? 'Sudah ada · Perbarui'
-                                    : 'Sudah ada · Lewati'}
-                                </span>
+                                <div className="space-y-0.5">
+                                  <span
+                                    className={
+                                      bulkMode === 'upsert'
+                                        ? 'block font-semibold text-amber-700'
+                                        : 'block font-medium text-slate-500'
+                                    }
+                                  >
+                                    {bulkMode === 'upsert'
+                                      ? 'Sudah ada · Perbarui'
+                                      : 'Sudah ada · Lewati'}
+                                  </span>
+                                  {bulkMode === 'upsert' && r.warnings && r.warnings.length > 0 && (
+                                    <span className="block text-[11px] text-amber-700">
+                                      {r.warnings.join(', ')}
+                                    </span>
+                                  )}
+                                </div>
                               )}
                               {rowStatus === 'duplicate' && (
                                 <span className="font-medium text-amber-700">
@@ -1576,7 +1635,10 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
             </button>
           </form>
 
-          <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl overflow-hidden">
+          <div
+            ref={userTableRef}
+            className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl overflow-hidden"
+          >
             <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
@@ -1586,13 +1648,22 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                   Password default karyawan: <span className="font-mono font-semibold text-slate-700">pkmkba1234</span>. Klik &quot;Edit Biodata&quot; untuk mengubah identitas, kategori Pustu/Polindes, atau Rawat Inap.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={handleSetDefaultPasswordsAll}
-                className="h-9 px-3.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Reset Semua Karyawan: pkmkba1234
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="search"
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                  placeholder="Cari nama / User ID / unit..."
+                  className="h-9 w-52 px-3 rounded-lg border border-slate-300 bg-white text-xs text-slate-800 placeholder:text-slate-400"
+                />
+                <button
+                  type="button"
+                  onClick={handleSetDefaultPasswordsAll}
+                  className="h-9 px-3.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Reset Semua Karyawan: pkmkba1234
+                </button>
+              </div>
             </div>
 
             {resetTarget && (
@@ -1897,14 +1968,35 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {users.map((u) => (
-                    <tr key={u.id} className={!u.is_active ? 'opacity-55' : ''}>
-                      <td className="py-2.5 px-4">
-                        <p className="font-semibold text-slate-900">{u.name}</p>
-                        <p className="font-mono tabular-nums text-slate-500">
-                          {u.nip_nik} · {u.jabatan} · {u.unit_poli} ({u.status_pegawai})
-                        </p>
+                  {filteredUsers.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-6 px-4 text-center text-slate-500">
+                        Tidak ada pegawai yang cocok dengan pencarian &quot;{userSearch}&quot;.
                       </td>
+                    </tr>
+                  ) : (
+                    filteredUsers.map((u) => {
+                      const isRecent = recentUploadNips.has(u.nip_nik);
+                      return (
+                        <tr
+                          key={u.id}
+                          className={`${!u.is_active ? 'opacity-55' : ''} ${
+                            isRecent ? 'bg-emerald-50/45' : ''
+                          }`}
+                        >
+                          <td className="py-2.5 px-4">
+                            <p className="font-semibold text-slate-900">
+                              {u.name}
+                              {isRecent && (
+                                <span className="ml-2 text-[11px] font-bold text-emerald-700">
+                                  · Baru
+                                </span>
+                              )}
+                            </p>
+                            <p className="font-mono tabular-nums text-slate-500">
+                              {u.nip_nik} · {u.jabatan} · {u.unit_poli} ({u.status_pegawai})
+                            </p>
+                          </td>
                       <td className="py-2.5 px-3 text-slate-700">
                         <p className="font-semibold text-slate-800">
                           {EMPLOYEE_CATEGORY_LABELS[u.jenis_karyawan]}
@@ -1981,8 +2073,10 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                           </>
                         )}
                       </td>
-                    </tr>
-                  ))}
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>

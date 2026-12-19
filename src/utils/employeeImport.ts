@@ -29,6 +29,12 @@ const HEADER_ALIASES: Record<string, keyof Omit<ParsedEmployeeRow, 'rowNumber' |
   nip: 'nip_nik',
   nik: 'nip_nik',
   'nip/nik': 'nip_nik',
+  user_id: 'nip_nik',
+  userid: 'nip_nik',
+  id_pegawai: 'nip_nik',
+  'user_id/nip': 'nip_nik',
+  'user_id/nip/nik': 'nip_nik',
+  'nip/nik/user_id': 'nip_nik',
   name: 'name',
   nama: 'name',
   nama_pegawai: 'name',
@@ -74,6 +80,7 @@ function normalizeHeaderKey(raw: string): string {
     .trim()
     .toLowerCase()
     .replace(/\s*\([^)]*\)\s*/g, '')
+    .replace(/\s*\/\s*/g, '/')
     .replace(/[\s\-]+/g, '_')
     .replace(/_+/g, '_')
     .replace(/^_|_$/g, '');
@@ -131,7 +138,7 @@ function buildValidatedRows(matrix: string[][]): ParsedEmployeeFile {
 
   if (!Array.from(colMap.values()).includes('nip_nik') || !Array.from(colMap.values()).includes('name')) {
     throw new Error(
-      'Header dokumen tidak dikenali. Pastikan menggunakan format template resmi dengan kolom nip_nik dan name.'
+      'Header dokumen tidak dikenali. Pastikan menggunakan format template resmi dengan kolom user_id / nip_nik dan name.'
     );
   }
 
@@ -154,11 +161,11 @@ function buildValidatedRows(matrix: string[][]): ParsedEmployeeFile {
     const password = rowObj.password || '';
 
     const errors: string[] = [];
-    if (nip.length < 5 || nip.length > 32) {
-      errors.push('NIP/NIK harus 5–32 karakter');
+    if (nip.length < 3 || nip.length > 32) {
+      errors.push('User ID harus 3–32 karakter');
     }
     if (/e\+/i.test(nip)) {
-      errors.push('NIP/NIK terbaca notasi ilmiah (ubah format sel ke Text)');
+      errors.push('User ID terbaca notasi ilmiah (ubah format sel ke Text)');
     }
     if (name.length < 3) {
       errors.push('Nama minimal 3 karakter');
@@ -334,10 +341,14 @@ async function unzipXlsxEntries(buffer: ArrayBuffer): Promise<Map<string, string
     const commentLen = view.getUint16(cdOffset + 32, true);
     const localHeaderOffset = view.getUint32(cdOffset + 42, true);
 
-    const fileName = decoder.decode(bytes.subarray(cdOffset + 46, cdOffset + 46 + nameLen));
+    const fileName = decoder
+      .decode(bytes.subarray(cdOffset + 46, cdOffset + 46 + nameLen))
+      .replace(/\\/g, '/')
+      .replace(/^\/+/, '');
     cdOffset += 46 + nameLen + extraLen + commentLen;
 
-    if (!fileName.endsWith('.xml') && !fileName.endsWith('.rels')) {
+    const lowerName = fileName.toLowerCase();
+    if (!lowerName.endsWith('.xml') && !lowerName.endsWith('.rels')) {
       continue;
     }
 
@@ -358,10 +369,28 @@ async function unzipXlsxEntries(buffer: ArrayBuffer): Promise<Map<string, string
       continue;
     }
 
-    files.set(fileName.replace(/^\/+/, ''), decoder.decode(inflated));
+    files.set(fileName, decoder.decode(inflated));
   }
 
   return files;
+}
+
+function getZipEntry(files: Map<string, string>, path: string): string | undefined {
+  const direct = files.get(path);
+  if (direct !== undefined) return direct;
+  const lowerTarget = path.toLowerCase();
+  for (const [k, v] of files.entries()) {
+    if (k.toLowerCase() === lowerTarget) return v;
+  }
+  return undefined;
+}
+
+function getElementsByLocalName(parent: Document | Element, localName: string): Element[] {
+  if (typeof parent.getElementsByTagNameNS === 'function') {
+    const nsNodes = parent.getElementsByTagNameNS('*', localName);
+    if (nsNodes.length > 0) return Array.from(nsNodes);
+  }
+  return Array.from(parent.getElementsByTagName(localName));
 }
 
 function colLettersToZeroIndex(ref: string): number {
@@ -376,29 +405,43 @@ function colLettersToZeroIndex(ref: string): number {
 function parseSharedStrings(xml: string | undefined): string[] {
   if (!xml) return [];
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
-  const siList = Array.from(doc.getElementsByTagName('si'));
+  const siList = getElementsByLocalName(doc, 'si');
   return siList.map((si) => {
-    const tList = Array.from(si.getElementsByTagName('t'));
+    const tList = getElementsByLocalName(si, 't');
     return tList.map((t) => t.textContent || '').join('');
   });
 }
 
 function resolveFirstSheetPath(files: Map<string, string>): string {
-  const workbookXml = files.get('xl/workbook.xml');
-  const relsXml = files.get('xl/_rels/workbook.xml.rels');
+  const workbookXml = getZipEntry(files, 'xl/workbook.xml');
+  const relsXml = getZipEntry(files, 'xl/_rels/workbook.xml.rels');
   if (workbookXml && relsXml) {
     const wbDoc = new DOMParser().parseFromString(workbookXml, 'application/xml');
     const relDoc = new DOMParser().parseFromString(relsXml, 'application/xml');
-    const firstSheet = wbDoc.getElementsByTagName('sheet')[0];
-    const rId = firstSheet?.getAttribute('r:id') || firstSheet?.getAttribute('id');
+    const firstSheet = getElementsByLocalName(wbDoc, 'sheet')[0];
+    const rId =
+      firstSheet?.getAttribute('r:id') ||
+      firstSheet?.getAttributeNS?.(
+        'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
+        'id'
+      ) ||
+      firstSheet?.getAttribute('id');
     if (rId) {
-      const rels = Array.from(relDoc.getElementsByTagName('Relationship'));
+      const rels = getElementsByLocalName(relDoc, 'Relationship');
       const matched = rels.find((el) => el.getAttribute('Id') === rId);
       const target = matched?.getAttribute('Target');
       if (target) {
-        const cleanTarget = target.replace(/^(\.\.\/|\/)+/, '');
+        const cleanTarget = target.replace(/\\/g, '/').replace(/^(\.\.\/|\/)+/, '');
         return cleanTarget.startsWith('xl/') ? cleanTarget : `xl/${cleanTarget}`;
       }
+    }
+  }
+  if (getZipEntry(files, 'xl/worksheets/sheet1.xml')) {
+    return 'xl/worksheets/sheet1.xml';
+  }
+  for (const key of files.keys()) {
+    if (/^xl\/worksheets\/sheet\d+\.xml$/i.test(key)) {
+      return key;
     }
   }
   return 'xl/worksheets/sheet1.xml';
@@ -406,12 +449,12 @@ function resolveFirstSheetPath(files: Map<string, string>): string {
 
 function parseWorksheetMatrix(sheetXml: string, sharedStrings: string[]): string[][] {
   const doc = new DOMParser().parseFromString(sheetXml, 'application/xml');
-  const rowEls = Array.from(doc.getElementsByTagName('row'));
+  const rowEls = getElementsByLocalName(doc, 'row');
   const matrix: string[][] = [];
 
   for (const rowEl of rowEls) {
     const rowArr: string[] = [];
-    const cellEls = Array.from(rowEl.getElementsByTagName('c'));
+    const cellEls = getElementsByLocalName(rowEl, 'c');
     let fallbackCol = 0;
 
     for (const c of cellEls) {
@@ -423,14 +466,16 @@ function parseWorksheetMatrix(sheetXml: string, sharedStrings: string[]): string
       let value = '';
 
       if (type === 'inlineStr') {
-        const tEls = Array.from(c.getElementsByTagName('t'));
+        const tEls = getElementsByLocalName(c, 't');
         value = tEls.map((t) => t.textContent || '').join('');
       } else {
-        const vEl = c.getElementsByTagName('v')[0];
+        const vEl = getElementsByLocalName(c, 'v')[0];
         const rawVal = vEl?.textContent || '';
         if (type === 's') {
           const ssIdx = Number(rawVal);
           value = Number.isInteger(ssIdx) && sharedStrings[ssIdx] !== undefined ? sharedStrings[ssIdx] : rawVal;
+        } else if (type === 'b') {
+          value = rawVal === '1' ? 'TRUE' : 'FALSE';
         } else {
           value = rawVal;
         }
@@ -459,9 +504,9 @@ export async function parseEmployeeUploadFile(file: File): Promise<ParsedEmploye
   if (lower.endsWith('.xlsx')) {
     const buf = await file.arrayBuffer();
     const entries = await unzipXlsxEntries(buf);
-    const sharedStrings = parseSharedStrings(entries.get('xl/sharedStrings.xml'));
+    const sharedStrings = parseSharedStrings(getZipEntry(entries, 'xl/sharedStrings.xml'));
     const sheetPath = resolveFirstSheetPath(entries);
-    const sheetXml = entries.get(sheetPath);
+    const sheetXml = getZipEntry(entries, sheetPath);
     if (!sheetXml) {
       throw new Error('Sheet pertama tidak ditemukan di dalam file Excel (.xlsx).');
     }

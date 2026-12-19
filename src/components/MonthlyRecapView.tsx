@@ -238,7 +238,7 @@ export const MonthlyRecapView: React.FC<MonthlyRecapViewProps> = ({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                    <th className="py-3 px-4">Pegawai &amp; NIP/NIK</th>
+                    <th className="py-3 px-4">Pegawai &amp; User ID</th>
                     <th className="py-3 px-3">Unit</th>
                     <th className="py-3 px-2.5 text-right">Hadir</th>
                     <th className="py-3 px-2.5 text-right">Tepat</th>

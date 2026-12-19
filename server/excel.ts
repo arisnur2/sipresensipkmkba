@@ -439,7 +439,7 @@ export async function generateEmployeeTemplateBuffer(withExistingData = false): 
   });
 
   const guideRows = [
-    ['nip_nik', 'Wajib', 'NIP 18 digit atau NIK 16 digit (min 5 karakter). Simpan sebagai teks agar angka tidak berubah.'],
+    ['nip_nik', 'Wajib', 'User ID (bisa berupa NIP 18 digit, NIK 16 digit, atau ID kustom 3–32 karakter). Simpan sebagai teks agar angka tidak berubah.'],
     ['name', 'Wajib', 'Nama lengkap dan gelar pegawai (minimal 3 karakter).'],
     ['jabatan', 'Wajib', 'Jabatan pegawai, contoh: Dokter Umum, Bidan Desa, Perawat Pelaksana.'],
     ['unit_poli', 'Wajib', 'Unit kerja / Poli / Pustu / Polindes pegawai.'],

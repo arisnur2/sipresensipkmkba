@@ -680,7 +680,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                         Buat Akun Admin Kepegawaian
                       </h2>
                       <p className="text-sm text-slate-600 leading-relaxed">
-                        Daftarkan NIP atau NIK Admin pertama untuk mengelola data pegawai, jadwal kegiatan, titik GPS Puskesmas, dan rekapitulasi laporan bulanan.
+                        Daftarkan User ID Admin pertama untuk mengelola data pegawai, jadwal kegiatan, titik GPS Puskesmas, dan rekapitulasi laporan bulanan.
                       </p>
                     </div>
 
@@ -690,15 +690,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
                           htmlFor="setup-nip"
                           className="block text-xs font-semibold text-slate-700 mb-1.5"
                         >
-                          NIP / NIK Admin
+                          User ID Admin
                         </label>
                         <input
                           id="setup-nip"
                           type="text"
                           required
+                          minLength={3}
+                          maxLength={32}
                           value={nipNik}
                           onChange={(e) => setNipNik(e.target.value)}
-                          placeholder="Contoh: 198501012010011001"
+                          placeholder="Contoh: admin01 atau NIP/NIK"
                           className="w-full h-11 px-3.5 rounded-lg border border-slate-300 text-sm font-mono tabular-nums text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
                         />
                       </div>
@@ -847,7 +849,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                               Absensi Cepat di Beranda
                             </h2>
                             <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-                              Pilih jenis absensi lalu masukkan NIP/NIK dan password pegawai.
+                              Pilih jenis absensi lalu masukkan User ID dan Password pegawai.
                             </p>
                           </div>
                           <button
@@ -1077,15 +1079,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
                                 htmlFor="quick-nip"
                                 className="block text-xs font-semibold text-slate-700 mb-1"
                               >
-                                2. NIP / NIK Pegawai
+                                2. User ID
                               </label>
                               <input
                                 id="quick-nip"
                                 type="text"
                                 required
+                                autoComplete="username"
                                 value={nipNik}
                                 onChange={(e) => setNipNik(e.target.value)}
-                                placeholder="Masukkan NIP / NIK"
+                                placeholder="Masukkan User ID"
                                 className="w-full h-11 px-3.5 rounded-lg border border-slate-300 text-sm font-mono tabular-nums text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                               />
                             </div>
@@ -1184,7 +1187,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                               htmlFor="login-nip"
                               className="block text-xs font-semibold text-slate-700 mb-1.5"
                             >
-                              NIP / NIK
+                              User ID
                             </label>
                             <input
                               id="login-nip"
@@ -1193,7 +1196,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                               autoComplete="username"
                               value={nipNik}
                               onChange={(e) => setNipNik(e.target.value)}
-                              placeholder="Masukkan NIP atau NIK Anda"
+                              placeholder="Masukkan User ID Anda"
                               className="w-full h-11 px-3.5 rounded-lg border border-slate-300 text-sm font-mono tabular-nums text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
                             />
                           </div>

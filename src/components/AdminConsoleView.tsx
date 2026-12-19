@@ -197,6 +197,31 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     text: string;
   } | null>(null);
 
+  const existingNipSet = useMemo(() => new Set(users.map((u) => u.nip_nik)), [users]);
+
+  const bulkPreview = useMemo(() => {
+    if (!bulkParsed) return null;
+    const seen = new Set<string>();
+    let newCount = 0;
+    let existingCount = 0;
+    let duplicateInFile = 0;
+    const rowStatuses = bulkParsed.rows.map((r) => {
+      if (r.errors.length > 0) return 'error' as const;
+      if (seen.has(r.nip_nik)) {
+        duplicateInFile++;
+        return 'duplicate' as const;
+      }
+      seen.add(r.nip_nik);
+      if (existingNipSet.has(r.nip_nik)) {
+        existingCount++;
+        return 'existing' as const;
+      }
+      newCount++;
+      return 'new' as const;
+    });
+    return { newCount, existingCount, duplicateInFile, rowStatuses };
+  }, [bulkParsed, existingNipSet]);
+
   // Settings form
   const [formSettings, setFormSettings] = useState<PuskesmasSettings>(settings);
   const [settingsMsg, setSettingsMsg] = useState<string | null>(null);
@@ -1166,10 +1191,10 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
               </p>
             )}
 
-            {bulkParsed && (
+            {bulkParsed && bulkPreview && (
               <div className="pt-4 border-t border-slate-200 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="text-xs text-slate-600 space-x-2">
+                  <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="font-semibold text-slate-900">{bulkFileName}</span>
                     <span aria-hidden="true">·</span>
                     <span className="font-mono tabular-nums">
@@ -1177,8 +1202,17 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                     </span>
                     <span aria-hidden="true">·</span>
                     <span className="font-semibold text-emerald-700 font-mono tabular-nums">
-                      {bulkParsed.validCount} siap diunggah
+                      {bulkPreview.newCount} baru akan ditambah
                     </span>
+                    {bulkPreview.existingCount > 0 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-semibold text-amber-700 font-mono tabular-nums">
+                          {bulkPreview.existingCount}{' '}
+                          {bulkMode === 'upsert' ? 'sudah ada (diperbarui)' : 'sudah ada (dilewati)'}
+                        </span>
+                      </>
+                    )}
                     {bulkParsed.errorCount > 0 && (
                       <>
                         <span aria-hidden="true">·</span>
@@ -1198,10 +1232,10 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                       className="h-9 px-2.5 rounded-lg border border-slate-300 text-xs bg-white text-slate-700"
                     >
                       <option value="upsert">
-                        Perbarui data jika NIP/NIK sudah ada
+                        Tambah baru &amp; perbarui jika User ID sudah ada
                       </option>
                       <option value="skip_existing">
-                        Lewati NIP/NIK yang sudah ada
+                        Hanya tambah pegawai baru (lewati yang sudah ada)
                       </option>
                     </select>
                     <button
@@ -1213,13 +1247,23 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      disabled={bulkUploading || bulkParsed.validCount === 0}
+                      disabled={
+                        bulkUploading ||
+                        bulkParsed.validCount === 0 ||
+                        (bulkMode === 'skip_existing' && bulkPreview.newCount === 0)
+                      }
                       onClick={handleBulkUploadSubmit}
                       className="h-9 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-55 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       {bulkUploading
                         ? 'Menyimpan Massal...'
-                        : `Simpan ${bulkParsed.validCount} Pegawai`}
+                        : bulkMode === 'skip_existing'
+                          ? `Tambah ${bulkPreview.newCount} Pegawai Baru`
+                          : bulkPreview.newCount > 0 && bulkPreview.existingCount > 0
+                            ? `Tambah ${bulkPreview.newCount} & Perbarui ${bulkPreview.existingCount}`
+                            : bulkPreview.newCount > 0
+                              ? `Tambah ${bulkPreview.newCount} Pegawai Baru`
+                              : `Perbarui ${bulkPreview.existingCount} Pegawai`}
                     </button>
                   </div>
                 </div>
@@ -1229,60 +1273,84 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                     <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
                       <tr>
                         <th className="py-2.5 px-3">Baris</th>
-                        <th className="py-2.5 px-3">NIP / NIK</th>
+                        <th className="py-2.5 px-3">User ID</th>
                         <th className="py-2.5 px-3">Nama &amp; Jabatan</th>
                         <th className="py-2.5 px-3">Unit / Status</th>
                         <th className="py-2.5 px-3">Kategori &amp; Lokasi GPS</th>
-                        <th className="py-2.5 px-3">Validasi</th>
+                        <th className="py-2.5 px-3">Status Unggah</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-xs">
-                      {bulkParsed.rows.map((r, i) => (
-                        <tr
-                          key={`${r.rowNumber}-${i}`}
-                          className={r.errors.length > 0 ? 'bg-red-50/40' : ''}
-                        >
-                          <td className="py-2 px-3 font-mono tabular-nums text-slate-500">
-                            {r.rowNumber}
-                          </td>
-                          <td className="py-2 px-3 font-mono tabular-nums text-slate-900">
-                            {r.nip_nik || '-'}
-                          </td>
-                          <td className="py-2 px-3">
-                            <p className="font-semibold text-slate-900">{r.name || '-'}</p>
-                            <p className="text-[11px] text-slate-500">{r.jabatan || '-'}</p>
-                          </td>
-                          <td className="py-2 px-3 text-slate-600">
-                            {r.unit_poli || '-'} · {r.status_pegawai}
-                          </td>
-                          <td className="py-2 px-3 text-slate-700">
-                            <p className="font-medium">
-                              {EMPLOYEE_CATEGORY_LABELS[r.jenis_karyawan]}
-                            </p>
-                            <p className="text-[11px] text-slate-500">
-                              {r.lokasi_tugas}
-                              {r.jenis_karyawan === 'pustu_polindes' &&
-                                r.lokasi_lat !== null &&
-                                r.lokasi_lng !== null && (
-                                  <span className="font-mono tabular-nums ml-1">
-                                    ({r.lokasi_lat.toFixed(4)}, {r.lokasi_lng.toFixed(4)})
-                                  </span>
-                                )}
-                            </p>
-                          </td>
-                          <td className="py-2 px-3">
-                            {r.errors.length === 0 ? (
-                              <span className="font-semibold text-emerald-700">
-                                Valid
-                              </span>
-                            ) : (
-                              <span className="font-medium text-red-700">
-                                {r.errors.join('; ')}
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
+                      {bulkParsed.rows.map((r, i) => {
+                        const rowStatus = bulkPreview.rowStatuses[i];
+                        return (
+                          <tr
+                            key={`${r.rowNumber}-${i}`}
+                            className={rowStatus === 'error' ? 'bg-red-50/40' : ''}
+                          >
+                            <td className="py-2 px-3 font-mono tabular-nums text-slate-500">
+                              {r.rowNumber}
+                            </td>
+                            <td className="py-2 px-3 font-mono tabular-nums text-slate-900">
+                              {r.nip_nik || '-'}
+                            </td>
+                            <td className="py-2 px-3">
+                              <p className="font-semibold text-slate-900">{r.name || '-'}</p>
+                              <p className="text-[11px] text-slate-500">{r.jabatan || '-'}</p>
+                            </td>
+                            <td className="py-2 px-3 text-slate-600">
+                              {r.unit_poli || '-'} · {r.status_pegawai}
+                            </td>
+                            <td className="py-2 px-3 text-slate-700">
+                              <p className="font-medium">
+                                {EMPLOYEE_CATEGORY_LABELS[r.jenis_karyawan]}
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                {r.lokasi_tugas}
+                                {r.jenis_karyawan === 'pustu_polindes' &&
+                                  r.lokasi_lat !== null &&
+                                  r.lokasi_lng !== null && (
+                                    <span className="font-mono tabular-nums ml-1">
+                                      ({r.lokasi_lat.toFixed(4)}, {r.lokasi_lng.toFixed(4)})
+                                    </span>
+                                  )}
+                              </p>
+                            </td>
+                            <td className="py-2 px-3">
+                              {rowStatus === 'error' && (
+                                <span className="font-medium text-red-700">
+                                  {r.errors.join('; ')}
+                                </span>
+                              )}
+                              {rowStatus === 'new' && (
+                                <span className="font-semibold text-emerald-700">
+                                  Valid · Tambah Baru
+                                </span>
+                              )}
+                              {rowStatus === 'existing' && (
+                                <span
+                                  className={
+                                    bulkMode === 'upsert'
+                                      ? 'font-semibold text-amber-700'
+                                      : 'font-medium text-slate-500'
+                                  }
+                                >
+                                  {bulkMode === 'upsert'
+                                    ? 'Sudah ada · Perbarui'
+                                    : 'Sudah ada · Lewati'}
+                                </span>
+                              )}
+                              {rowStatus === 'duplicate' && (
+                                <span className="font-medium text-amber-700">
+                                  {bulkMode === 'upsert'
+                                    ? 'Duplikat di file · Perbarui'
+                                    : 'Duplikat di file · Lewati'}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -1304,15 +1372,16 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                NIP / NIK
+                User ID
               </label>
               <input
                 type="text"
                 required
-                minLength={5}
+                minLength={3}
+                maxLength={32}
                 value={newNip}
                 onChange={(e) => setNewNip(e.target.value)}
-                placeholder="18 digit NIP atau 16 digit NIK"
+                placeholder="Contoh: pkm01 atau NIP/NIK"
                 className="w-full h-10 px-3 rounded-lg border border-slate-300 text-xs font-mono"
               />
             </div>
@@ -1514,7 +1583,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                   Daftar Pegawai, Lokasi Tugas &amp; Hak Akses ({users.length})
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Password default karyawan: <span className="font-mono font-semibold text-slate-700">pkmkba1234</span>. Klik &quot;Edit Lokasi&quot; untuk mengatur kategori Pustu/Polindes atau Rawat Inap.
+                  Password default karyawan: <span className="font-mono font-semibold text-slate-700">pkmkba1234</span>. Klik &quot;Edit Biodata&quot; untuk mengubah identitas, kategori Pustu/Polindes, atau Rawat Inap.
                 </p>
               </div>
               <button
@@ -1591,13 +1660,13 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                       htmlFor="edit-user-nip"
                       className="block text-[11px] font-semibold text-slate-700 mb-1"
                     >
-                      NIP / NIK
+                      User ID
                     </label>
                     <input
                       id="edit-user-nip"
                       type="text"
                       required
-                      minLength={5}
+                      minLength={3}
                       maxLength={32}
                       value={editNip}
                       onChange={(e) => setEditNip(e.target.value)}
@@ -1820,7 +1889,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="py-3 px-4">Pegawai &amp; NIP/NIK</th>
+                    <th className="py-3 px-4">Pegawai &amp; User ID</th>
                     <th className="py-3 px-3">Kategori &amp; Lokasi GPS</th>
                     <th className="py-3 px-3">Level Akses</th>
                     <th className="py-3 px-3">Password</th>

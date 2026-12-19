@@ -261,10 +261,15 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
       note,
     } = body;
 
-    const cleanNip = typeof nip_nik === 'string' ? nip_nik.trim() : '';
+    const cleanNip =
+      typeof nip_nik === 'string' && nip_nik.trim()
+        ? nip_nik.trim()
+        : typeof body.user_id === 'string'
+          ? body.user_id.trim()
+          : '';
     const cleanPass = typeof password === 'string' ? password : '';
     if (!cleanNip || !cleanPass) {
-      return json({ error: 'NIP / NIK dan Password wajib diisi.' }, 400);
+      return json({ error: 'User ID dan Password wajib diisi.' }, 400);
     }
 
     const user = await env.DB.prepare('SELECT * FROM users WHERE nip_nik = ?')
@@ -272,7 +277,7 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
       .first<UserRow>();
 
     if (!user) {
-      return json({ error: 'NIP / NIK atau Password salah.' }, 401);
+      return json({ error: 'User ID atau Password salah.' }, 401);
     }
     if (user.is_active !== 1) {
       return json({ error: 'Akun pegawai ini sedang dinonaktifkan oleh Admin.' }, 403);
@@ -297,7 +302,7 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
         );
       }
       if (!(await verifyPassword(cleanPass, user.password_hash))) {
-        return json({ error: 'NIP / NIK atau Password salah.' }, 401);
+        return json({ error: 'User ID atau Password salah.' }, 401);
       }
     }
 
@@ -640,8 +645,13 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
     }
 
     const body = await readJson(request);
-    const { nip_nik, name, jabatan, password, seed_demo } = body;
-    const cleanNip = typeof nip_nik === 'string' ? nip_nik.trim() : '';
+    const { nip_nik, user_id, name, jabatan, password, seed_demo } = body;
+    const cleanNip =
+      typeof nip_nik === 'string' && nip_nik.trim()
+        ? nip_nik.trim()
+        : typeof user_id === 'string'
+          ? user_id.trim()
+          : '';
     const cleanName = typeof name === 'string' ? name.trim() : '';
     const cleanJabatan =
       typeof jabatan === 'string' && jabatan.trim()
@@ -649,8 +659,8 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
         : 'Kepala Sub Bagian Tata Usaha';
     const cleanPassword = typeof password === 'string' ? password : '';
 
-    if (cleanNip.length < 5 || cleanNip.length > 32) {
-      return json({ error: 'NIP / NIK harus terdiri dari 5 hingga 32 karakter.' }, 400);
+    if (cleanNip.length < 3 || cleanNip.length > 32) {
+      return json({ error: 'User ID harus terdiri dari 3 hingga 32 karakter.' }, 400);
     }
     if (cleanName.length < 3 || cleanName.length > 100) {
       return json({ error: 'Nama lengkap minimal 3 karakter.' }, 400);
@@ -678,7 +688,7 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
         return json(
           {
             error:
-              'Akun admin sudah diklaim sebelumnya. Silakan login menggunakan NIP / NIK.',
+              'Akun admin sudah diklaim sebelumnya. Silakan login menggunakan User ID.',
           },
           403
         );
@@ -708,19 +718,24 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
 
       return json({ token, user: toSafeUser(adminUser) }, 201);
     } catch {
-      return json({ error: 'NIP / NIK sudah terdaftar atau data tidak valid.' }, 400);
+      return json({ error: 'User ID sudah terdaftar atau data tidak valid.' }, 400);
     }
   }
 
-  // Login with NIP / NIK + Password
+  // Login with User ID + Password
   if (method === 'POST' && path === '/api/auth/login') {
     const body = await readJson(request);
-    const { nip_nik, password } = body;
-    const cleanNip = typeof nip_nik === 'string' ? nip_nik.trim() : '';
+    const { nip_nik, user_id, password } = body;
+    const cleanNip =
+      typeof nip_nik === 'string' && nip_nik.trim()
+        ? nip_nik.trim()
+        : typeof user_id === 'string'
+          ? user_id.trim()
+          : '';
     const cleanPass = typeof password === 'string' ? password : '';
 
     if (!cleanNip || !cleanPass) {
-      return json({ error: 'NIP / NIK dan Password wajib diisi.' }, 400);
+      return json({ error: 'User ID dan Password wajib diisi.' }, 400);
     }
 
     const envPasscode = getEnvAdminPasscode(env);
@@ -747,7 +762,7 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
             .bind(newId)
             .first<UserRow>();
         } else if (user.role !== 'admin') {
-          return json({ error: 'NIP / NIK atau Password salah.' }, 401);
+          return json({ error: 'User ID atau Password salah.' }, 401);
         }
 
         if (!user || user.is_active !== 1) {
@@ -768,7 +783,7 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
     }
 
     if (!user) {
-      return json({ error: 'NIP / NIK atau Password salah.' }, 401);
+      return json({ error: 'User ID atau Password salah.' }, 401);
     }
     if (user.is_active !== 1) {
       return json({ error: 'Akun pegawai ini sedang dinonaktifkan oleh Admin.' }, 403);
@@ -783,7 +798,7 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
       );
     }
     if (!(await verifyPassword(cleanPass, user.password_hash))) {
-      return json({ error: 'NIP / NIK atau Password salah.' }, 401);
+      return json({ error: 'User ID atau Password salah.' }, 401);
     }
 
     const secret = await getOrCreateSessionSecret(env.DB, env);
@@ -1635,7 +1650,12 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
       lokasi_radius_m,
     } = body;
 
-    const cleanNip = typeof nip_nik === 'string' ? nip_nik.trim() : '';
+    const cleanNip =
+      typeof nip_nik === 'string' && nip_nik.trim()
+        ? nip_nik.trim()
+        : typeof body.user_id === 'string'
+          ? body.user_id.trim()
+          : '';
     const cleanName = typeof name === 'string' ? name.trim() : '';
     const cleanJabatan = typeof jabatan === 'string' ? jabatan.trim() : '';
     const cleanUnit = typeof unit_poli === 'string' ? unit_poli.trim() : '';
@@ -1645,8 +1665,8 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
     const rawPassword = typeof password === 'string' ? password : '';
     const cleanPassword = rawPassword === '' ? 'pkmkba1234' : rawPassword;
 
-    if (cleanNip.length < 5 || cleanName.length < 3 || !cleanJabatan || !cleanUnit) {
-      return json({ error: 'NIP/NIK, Nama, Jabatan, dan Unit/Poli wajib diisi.' }, 400);
+    if (cleanNip.length < 3 || cleanNip.length > 32 || cleanName.length < 3 || !cleanJabatan || !cleanUnit) {
+      return json({ error: 'User ID (3–32 karakter), Nama, Jabatan, dan Unit/Poli wajib diisi.' }, 400);
     }
     if (cleanPassword.length < 6) {
       return json({ error: 'Password awal pegawai minimal 6 karakter.' }, 400);
@@ -1725,7 +1745,7 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
         .first<UserRow>();
       return json({ user: created ? toSafeUser(created) : null }, 201);
     } catch {
-      return json({ error: 'NIP / NIK tersebut sudah terdaftar.' }, 409);
+      return json({ error: 'User ID tersebut sudah terdaftar.' }, 409);
     }
   }
 
@@ -1779,13 +1799,19 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
     let inserted = 0;
     let updated = 0;
     let skipped = 0;
+    let defaultPasswordHash: string | null = null;
     const failed: Array<{ rowNumber: number; nip_nik: string; error: string }> = [];
     const statements: D1PreparedStatement[] = [];
 
     for (let idx = 0; idx < rows.length; idx++) {
       const raw = (rows[idx] || {}) as Record<string, unknown>;
       const rowNum = Number(raw.rowNumber) || idx + 2;
-      const cleanNip = typeof raw.nip_nik === 'string' ? raw.nip_nik.trim() : '';
+      const cleanNip =
+        typeof raw.nip_nik === 'string' && raw.nip_nik.trim()
+          ? raw.nip_nik.trim()
+          : typeof raw.user_id === 'string'
+            ? raw.user_id.trim()
+            : '';
       const cleanName = typeof raw.name === 'string' ? raw.name.trim() : '';
       const cleanJabatan = typeof raw.jabatan === 'string' ? raw.jabatan.trim() : '';
       const cleanUnit = typeof raw.unit_poli === 'string' ? raw.unit_poli.trim() : '';
@@ -1797,8 +1823,8 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
       const cleanJenis: EmployeeCategory = normalizeEmployeeCategory(raw.jenis_karyawan);
       const rawPass = typeof raw.password === 'string' ? raw.password : '';
 
-      if (cleanNip.length < 5 || cleanNip.length > 32) {
-        failed.push({ rowNumber: rowNum, nip_nik: cleanNip, error: 'NIP/NIK harus 5–32 karakter.' });
+      if (cleanNip.length < 3 || cleanNip.length > 32) {
+        failed.push({ rowNumber: rowNum, nip_nik: cleanNip, error: 'User ID harus 3–32 karakter.' });
         continue;
       }
       if (cleanName.length < 3 || !cleanJabatan || !cleanUnit) {
@@ -1900,8 +1926,15 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
         }
         updated++;
       } else {
-        const finalPass = rawPass === '' ? 'pkmkba1234' : rawPass;
-        const pwHash = await hashPassword(finalPass);
+        let pwHash: string;
+        if (rawPass === '') {
+          if (defaultPasswordHash === null) {
+            defaultPasswordHash = await hashPassword('pkmkba1234');
+          }
+          pwHash = defaultPasswordHash;
+        } else {
+          pwHash = await hashPassword(rawPass);
+        }
         statements.push(
           env.DB.prepare(
             `INSERT INTO users (nip_nik, name, jabatan, unit_poli, status_pegawai, role, jenis_karyawan, lokasi_tugas, lokasi_lat, lokasi_lng, lokasi_radius_m, password_hash, is_active, created_at)
@@ -1937,7 +1970,7 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
       updated,
       skipped,
       failed,
-      message: `Impor selesai: ${inserted} pegawai baru, ${updated} diperbarui, ${skipped} dilewati, ${failed.length} gagal.`,
+      message: `Impor selesai: ${inserted} pegawai baru ditambahkan, ${updated} diperbarui, ${skipped} dilewati, ${failed.length} gagal.`,
     });
   }
 
@@ -1996,10 +2029,11 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
     } = body;
 
     let nextNip = target.nip_nik;
-    if (nip_nik !== undefined) {
-      const cleanNip = typeof nip_nik === 'string' ? nip_nik.trim() : '';
-      if (cleanNip.length < 5 || cleanNip.length > 32) {
-        return json({ error: 'NIP / NIK harus 5–32 karakter.' }, 400);
+    const incomingId = nip_nik !== undefined ? nip_nik : body.user_id;
+    if (incomingId !== undefined) {
+      const cleanNip = typeof incomingId === 'string' ? incomingId.trim() : '';
+      if (cleanNip.length < 3 || cleanNip.length > 32) {
+        return json({ error: 'User ID harus 3–32 karakter.' }, 400);
       }
       if (cleanNip !== target.nip_nik) {
         const dup = await env.DB.prepare(
@@ -2009,7 +2043,7 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
           .first<{ id: number }>();
         if (dup) {
           return json(
-            { error: 'NIP / NIK tersebut sudah digunakan pegawai lain.' },
+            { error: 'User ID tersebut sudah digunakan pegawai lain.' },
             409
           );
         }

@@ -227,10 +227,15 @@ async function startServer() {
       note,
     } = req.body || {};
 
-    const cleanNip = typeof nip_nik === 'string' ? nip_nik.trim() : '';
+    const cleanNip =
+      typeof nip_nik === 'string' && nip_nik.trim()
+        ? nip_nik.trim()
+        : typeof req.body?.user_id === 'string'
+          ? req.body.user_id.trim()
+          : '';
     const cleanPass = typeof password === 'string' ? password : '';
     if (!cleanNip || !cleanPass) {
-      res.status(400).json({ error: 'NIP / NIK dan Password wajib diisi.' });
+      res.status(400).json({ error: 'User ID dan Password wajib diisi.' });
       return;
     }
 
@@ -239,7 +244,7 @@ async function startServer() {
       .get(cleanNip) as UserRow | undefined;
 
     if (!user) {
-      res.status(401).json({ error: 'NIP / NIK atau Password salah.' });
+      res.status(401).json({ error: 'User ID atau Password salah.' });
       return;
     }
     if (user.is_active !== 1) {
@@ -264,7 +269,7 @@ async function startServer() {
         return;
       }
       if (!verifyPassword(cleanPass, user.password_hash)) {
-        res.status(401).json({ error: 'NIP / NIK atau Password salah.' });
+        res.status(401).json({ error: 'User ID atau Password salah.' });
         return;
       }
     }
@@ -592,8 +597,13 @@ async function startServer() {
       return;
     }
 
-    const { nip_nik, name, jabatan, password, seed_demo } = req.body || {};
-    const cleanNip = typeof nip_nik === 'string' ? nip_nik.trim() : '';
+    const { nip_nik, user_id, name, jabatan, password, seed_demo } = req.body || {};
+    const cleanNip =
+      typeof nip_nik === 'string' && nip_nik.trim()
+        ? nip_nik.trim()
+        : typeof user_id === 'string'
+          ? user_id.trim()
+          : '';
     const cleanName = typeof name === 'string' ? name.trim() : '';
     const cleanJabatan =
       typeof jabatan === 'string' && jabatan.trim()
@@ -601,8 +611,8 @@ async function startServer() {
         : 'Kepala Sub Bagian Tata Usaha';
     const cleanPassword = typeof password === 'string' ? password : '';
 
-    if (cleanNip.length < 5 || cleanNip.length > 32) {
-      res.status(400).json({ error: 'NIP / NIK harus terdiri dari 5 hingga 32 karakter.' });
+    if (cleanNip.length < 3 || cleanNip.length > 32) {
+      res.status(400).json({ error: 'User ID harus terdiri dari 3 hingga 32 karakter.' });
       return;
     }
     if (cleanName.length < 3 || cleanName.length > 100) {
@@ -653,22 +663,27 @@ async function startServer() {
     } catch (err) {
       if (err instanceof Error && err.message === 'ALREADY_CLAIMED') {
         res.status(403).json({
-          error: 'Akun admin sudah diklaim sebelumnya. Silakan login menggunakan NIP / NIK.',
+          error: 'Akun admin sudah diklaim sebelumnya. Silakan login menggunakan User ID.',
         });
         return;
       }
-      res.status(400).json({ error: 'NIP / NIK sudah terdaftar atau data tidak valid.' });
+      res.status(400).json({ error: 'User ID sudah terdaftar atau data tidak valid.' });
     }
   });
 
-  // Login with NIP / NIK + Password
+  // Login with User ID + Password
   app.post('/api/auth/login', (req: Request, res: Response) => {
-    const { nip_nik, password } = req.body || {};
-    const cleanNip = typeof nip_nik === 'string' ? nip_nik.trim() : '';
+    const { nip_nik, user_id, password } = req.body || {};
+    const cleanNip =
+      typeof nip_nik === 'string' && nip_nik.trim()
+        ? nip_nik.trim()
+        : typeof user_id === 'string'
+          ? user_id.trim()
+          : '';
     const cleanPass = typeof password === 'string' ? password : '';
 
     if (!cleanNip || !cleanPass) {
-      res.status(400).json({ error: 'NIP / NIK dan Password wajib diisi.' });
+      res.status(400).json({ error: 'User ID dan Password wajib diisi.' });
       return;
     }
 
@@ -695,7 +710,7 @@ async function startServer() {
           seedDemoData(newId);
           user = db.prepare('SELECT * FROM users WHERE id = ?').get(newId) as UserRow;
         } else if (user.role !== 'admin') {
-          res.status(401).json({ error: 'NIP / NIK atau Password salah.' });
+          res.status(401).json({ error: 'User ID atau Password salah.' });
           return;
         }
         if (user.is_active !== 1) {
@@ -713,7 +728,7 @@ async function startServer() {
     }
 
     if (!user) {
-      res.status(401).json({ error: 'NIP / NIK atau Password salah.' });
+      res.status(401).json({ error: 'User ID atau Password salah.' });
       return;
     }
     if (user.is_active !== 1) {
@@ -728,7 +743,7 @@ async function startServer() {
       return;
     }
     if (!verifyPassword(cleanPass, user.password_hash)) {
-      res.status(401).json({ error: 'NIP / NIK atau Password salah.' });
+      res.status(401).json({ error: 'User ID atau Password salah.' });
       return;
     }
 
@@ -1617,7 +1632,12 @@ async function startServer() {
         lokasi_radius_m,
       } = req.body || {};
 
-      const cleanNip = typeof nip_nik === 'string' ? nip_nik.trim() : '';
+      const cleanNip =
+        typeof nip_nik === 'string' && nip_nik.trim()
+          ? nip_nik.trim()
+          : typeof req.body?.user_id === 'string'
+            ? req.body.user_id.trim()
+            : '';
       const cleanName = typeof name === 'string' ? name.trim() : '';
       const cleanJabatan = typeof jabatan === 'string' ? jabatan.trim() : '';
       const cleanUnit = typeof unit_poli === 'string' ? unit_poli.trim() : '';
@@ -1627,8 +1647,8 @@ async function startServer() {
       const rawPassword = typeof password === 'string' ? password : '';
       const cleanPassword = rawPassword === '' ? 'pkmkba1234' : rawPassword;
 
-      if (cleanNip.length < 5 || cleanName.length < 3 || !cleanJabatan || !cleanUnit) {
-        res.status(400).json({ error: 'NIP/NIK, Nama, Jabatan, dan Unit/Poli wajib diisi.' });
+      if (cleanNip.length < 3 || cleanNip.length > 32 || cleanName.length < 3 || !cleanJabatan || !cleanUnit) {
+        res.status(400).json({ error: 'User ID (3–32 karakter), Nama, Jabatan, dan Unit/Poli wajib diisi.' });
         return;
       }
       if (cleanPassword.length < 6) {
@@ -1705,7 +1725,7 @@ async function startServer() {
           .get(Number(info.lastInsertRowid)) as UserRow;
         res.status(201).json({ user: toSafeUser(created) });
       } catch {
-        res.status(409).json({ error: 'NIP / NIK tersebut sudah terdaftar.' });
+        res.status(409).json({ error: 'User ID tersebut sudah terdaftar.' });
       }
     }
   );
@@ -1751,6 +1771,7 @@ async function startServer() {
       let inserted = 0;
       let updated = 0;
       let skipped = 0;
+      let defaultPasswordHash: string | null = null;
       const failed: Array<{ rowNumber: number; nip_nik: string; error: string }> = [];
 
       const findByNip = db.prepare('SELECT * FROM users WHERE nip_nik = ?');
@@ -1769,7 +1790,12 @@ async function startServer() {
       const bulkTx = db.transaction(() => {
         rows.forEach((raw: Record<string, unknown>, idx: number) => {
           const rowNum = Number(raw?.rowNumber) || idx + 2;
-          const cleanNip = typeof raw?.nip_nik === 'string' ? raw.nip_nik.trim() : '';
+          const cleanNip =
+            typeof raw?.nip_nik === 'string' && raw.nip_nik.trim()
+              ? raw.nip_nik.trim()
+              : typeof raw?.user_id === 'string'
+                ? raw.user_id.trim()
+                : '';
           const cleanName = typeof raw?.name === 'string' ? raw.name.trim() : '';
           const cleanJabatan = typeof raw?.jabatan === 'string' ? raw.jabatan.trim() : '';
           const cleanUnit = typeof raw?.unit_poli === 'string' ? raw.unit_poli.trim() : '';
@@ -1781,8 +1807,8 @@ async function startServer() {
           const cleanJenis: EmployeeCategory = normalizeEmployeeCategory(raw?.jenis_karyawan);
           const rawPass = typeof raw?.password === 'string' ? raw.password : '';
 
-          if (cleanNip.length < 5 || cleanNip.length > 32) {
-            failed.push({ rowNumber: rowNum, nip_nik: cleanNip, error: 'NIP/NIK harus 5–32 karakter.' });
+          if (cleanNip.length < 3 || cleanNip.length > 32) {
+            failed.push({ rowNumber: rowNum, nip_nik: cleanNip, error: 'User ID harus 3–32 karakter.' });
             return;
           }
           if (cleanName.length < 3 || !cleanJabatan || !cleanUnit) {
@@ -1861,7 +1887,15 @@ async function startServer() {
             }
             updated++;
           } else {
-            const finalPass = rawPass === '' ? 'pkmkba1234' : rawPass;
+            let pwHash: string;
+            if (rawPass === '') {
+              if (defaultPasswordHash === null) {
+                defaultPasswordHash = hashPassword('pkmkba1234');
+              }
+              pwHash = defaultPasswordHash;
+            } else {
+              pwHash = hashPassword(rawPass);
+            }
             insertStmt.run(
               cleanNip,
               cleanName,
@@ -1874,7 +1908,7 @@ async function startServer() {
               cleanLokasiLat,
               cleanLokasiLng,
               cleanLokasiRadius,
-              hashPassword(finalPass),
+              pwHash,
               createdAt
             );
             inserted++;
@@ -1890,7 +1924,7 @@ async function startServer() {
         updated,
         skipped,
         failed,
-        message: `Impor selesai: ${inserted} pegawai baru, ${updated} diperbarui, ${skipped} dilewati, ${failed.length} gagal.`,
+        message: `Impor selesai: ${inserted} pegawai baru ditambahkan, ${updated} diperbarui, ${skipped} dilewati, ${failed.length} gagal.`,
       });
     }
   );
@@ -1949,10 +1983,11 @@ async function startServer() {
       } = req.body || {};
 
       let nextNip = target.nip_nik;
-      if (nip_nik !== undefined) {
-        const cleanNip = typeof nip_nik === 'string' ? nip_nik.trim() : '';
-        if (cleanNip.length < 5 || cleanNip.length > 32) {
-          res.status(400).json({ error: 'NIP / NIK harus 5–32 karakter.' });
+      const incomingId = nip_nik !== undefined ? nip_nik : req.body?.user_id;
+      if (incomingId !== undefined) {
+        const cleanNip = typeof incomingId === 'string' ? incomingId.trim() : '';
+        if (cleanNip.length < 3 || cleanNip.length > 32) {
+          res.status(400).json({ error: 'User ID harus 3–32 karakter.' });
           return;
         }
         if (cleanNip !== target.nip_nik) {
@@ -1960,7 +1995,7 @@ async function startServer() {
             .prepare('SELECT id FROM users WHERE nip_nik = ? AND id != ?')
             .get(cleanNip, id) as { id: number } | undefined;
           if (dup) {
-            res.status(409).json({ error: 'NIP / NIK tersebut sudah digunakan pegawai lain.' });
+            res.status(409).json({ error: 'User ID tersebut sudah digunakan pegawai lain.' });
             return;
           }
           nextNip = cleanNip;

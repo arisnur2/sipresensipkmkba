@@ -1506,6 +1506,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                   <option value="PPPK">PPPK</option>
                   <option value="BLUD">BLUD</option>
                   <option value="Honorer">Honorer</option>
+                  <option value="Ponkesdes">Ponkesdes</option>
                 </select>
               </div>
               <div>
@@ -1819,6 +1820,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                         <option value="PPPK">PPPK</option>
                         <option value="BLUD">BLUD</option>
                         <option value="Honorer">Honorer</option>
+                        <option value="Ponkesdes">Ponkesdes</option>
                       </select>
                     </div>
                     <div>

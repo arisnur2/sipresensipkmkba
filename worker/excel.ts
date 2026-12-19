@@ -716,7 +716,7 @@ export async function generateEmployeeTemplateBytes(
     ['name', 'Wajib', 'Nama lengkap dan gelar pegawai (minimal 3 karakter).'],
     ['jabatan', 'Wajib', 'Jabatan pegawai, contoh: Dokter Umum, Bidan Desa, Perawat Pelaksana.'],
     ['unit_poli', 'Wajib', 'Unit kerja / Poli / Pustu / Polindes pegawai.'],
-    ['status_pegawai', 'Opsional', 'Isi salah satu: PNS, PPPK, BLUD, atau Honorer (default: PNS).'],
+    ['status_pegawai', 'Opsional', 'Isi salah satu: PNS, PPPK, BLUD, Honorer, atau Ponkesdes (default: PNS).'],
     ['role', 'Opsional', 'Isi pegawai atau admin (default: pegawai).'],
     ['jenis_karyawan', 'Wajib', 'Isi: induk (Puskesmas Induk), pustu_polindes (Gedung Desa), atau rawat_inap (3 Shift).'],
     ['lokasi_tugas', 'Opsional/Desa', 'Nama gedung Pustu/Polindes desa jika jenis_karyawan = pustu_polindes.'],

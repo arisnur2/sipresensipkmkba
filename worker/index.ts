@@ -272,8 +272,11 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
       return json({ error: 'User ID dan Password wajib diisi.' }, 400);
     }
 
-    const user = await env.DB.prepare('SELECT * FROM users WHERE nip_nik = ?')
-      .bind(cleanNip)
+    const normNip = cleanNip.replace(/\s+/g, '').toLowerCase();
+    const user = await env.DB.prepare(
+      "SELECT * FROM users WHERE REPLACE(LOWER(nip_nik), ' ', '') = ?"
+    )
+      .bind(normNip)
       .first<UserRow>();
 
     if (!user) {
@@ -741,8 +744,11 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
     const envPasscode = getEnvAdminPasscode(env);
     const envAdminNip = getEnvAdminNip(env);
 
-    let user = await env.DB.prepare('SELECT * FROM users WHERE nip_nik = ?')
-      .bind(cleanNip)
+    const normNip = cleanNip.replace(/\s+/g, '').toLowerCase();
+    let user = await env.DB.prepare(
+      "SELECT * FROM users WHERE REPLACE(LOWER(nip_nik), ' ', '') = ?"
+    )
+      .bind(normNip)
       .first<UserRow>();
 
     if (envPasscode.length > 0) {
@@ -1793,7 +1799,7 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
     }>();
     const existingByNip = new Map<string, { id: number; role: UserRole }>();
     for (const u of existingUsersRes.results) {
-      existingByNip.set(u.nip_nik, { id: u.id, role: u.role });
+      existingByNip.set(u.nip_nik.replace(/\s+/g, '').toLowerCase(), { id: u.id, role: u.role });
     }
 
     let inserted = 0;
@@ -1888,7 +1894,8 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
         cleanLokasiTugas = 'UPT Puskesmas Kebonagung';
       }
 
-      const existing = existingByNip.get(cleanNip);
+      const normNipKey = cleanNip.replace(/\s+/g, '').toLowerCase();
+      const existing = existingByNip.get(normNipKey);
       if (existing) {
         if (importMode === 'skip_existing') {
           skipped++;
@@ -1902,7 +1909,7 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
               ? `UPDATE users
                  SET name = ?, jabatan = ?, unit_poli = ?, status_pegawai = ?, role = ?,
                      jenis_karyawan = ?, lokasi_tugas = ?, lokasi_lat = ?, lokasi_lng = ?, lokasi_radius_m = ?
-                 WHERE nip_nik = ?`
+                 WHERE REPLACE(LOWER(nip_nik), ' ', '') = ?`
               : `UPDATE users
                  SET name = ?, jabatan = ?, unit_poli = ?, status_pegawai = ?, role = ?,
                      jenis_karyawan = ?, lokasi_tugas = ?, lokasi_lat = ?, lokasi_lng = ?, lokasi_radius_m = ?
@@ -1918,7 +1925,7 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
             cleanLokasiLat,
             cleanLokasiLng,
             cleanLokasiRadius,
-            useNipWhere ? cleanNip : existing.id
+            useNipWhere ? normNipKey : existing.id
           )
         );
         if (rawPass !== '') {
@@ -1926,9 +1933,9 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
           statements.push(
             env.DB.prepare(
               useNipWhere
-                ? 'UPDATE users SET password_hash = ? WHERE nip_nik = ?'
+                ? "UPDATE users SET password_hash = ? WHERE REPLACE(LOWER(nip_nik), ' ', '') = ?"
                 : 'UPDATE users SET password_hash = ? WHERE id = ?'
-            ).bind(pwHash, useNipWhere ? cleanNip : existing.id)
+            ).bind(pwHash, useNipWhere ? normNipKey : existing.id)
           );
         }
         updated++;
@@ -1962,7 +1969,7 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
             createdAt
           )
         );
-        existingByNip.set(cleanNip, { id: -1, role: cleanRole });
+        existingByNip.set(normNipKey, { id: -1, role: cleanRole });
         inserted++;
       }
     }

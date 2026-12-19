@@ -195,6 +195,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   const [bulkParsed, setBulkParsed] = useState<ParsedEmployeeFile | null>(null);
   const [bulkMode, setBulkMode] = useState<'upsert' | 'skip_existing'>('upsert');
   const [bulkDownloading, setBulkDownloading] = useState(false);
+  const [bulkReading, setBulkReading] = useState(false);
   const [bulkUploading, setBulkUploading] = useState(false);
   const [bulkMsg, setBulkMsg] = useState<{
     type: 'success' | 'error';
@@ -528,6 +529,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     const file = e.target.files?.[0];
     setBulkMsg(null);
     if (!file) return;
+    setBulkReading(true);
     try {
       const parsed = await parseEmployeeUploadFile(file);
       if (parsed.rows.length === 0) {
@@ -552,6 +554,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
         text: err instanceof Error ? err.message : 'Gagal membaca file dokumen.',
       });
     } finally {
+      setBulkReading(false);
       if (bulkInputRef.current) {
         bulkInputRef.current.value = '';
       }
@@ -1202,11 +1205,12 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                 />
                 <button
                   type="button"
+                  disabled={bulkReading || bulkUploading}
                   onClick={() => bulkInputRef.current?.click()}
-                  className="h-9 px-3.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="h-9 px-3.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5" />
-                  <span>Upload File (.xlsx / .csv)</span>
+                  <span>{bulkReading ? 'Membaca file...' : 'Upload File (.xlsx / .csv)'}</span>
                 </button>
               </div>
             </div>
@@ -1225,19 +1229,47 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
 
             {bulkParsed && bulkPreview && (
               <div ref={bulkPreviewRef} className="pt-4 border-t border-slate-200 space-y-3">
-                <p className="text-xs font-medium text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
-                  <strong>Langkah 2 dari 2:</strong> Data belum tersimpan ke Daftar Pegawai. Periksa pratinjau di bawah, lalu klik tombol hijau{' '}
-                  <strong>
-                    {bulkMode === 'skip_existing'
-                      ? `Tambah ${bulkPreview.newCount} Pegawai Baru`
-                      : bulkPreview.newCount > 0 && bulkPreview.existingCount > 0
-                        ? `Tambah ${bulkPreview.newCount} & Perbarui ${bulkPreview.existingCount}`
-                        : bulkPreview.newCount > 0
-                          ? `Tambah ${bulkPreview.newCount} Pegawai Baru`
-                          : `Perbarui ${bulkPreview.existingCount} Pegawai`}
-                  </strong>{' '}
-                  untuk menyimpannya.
-                </p>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3">
+                  <div className="text-xs text-emerald-900">
+                    <p className="font-bold">
+                      Langkah 2 dari 2: Konfirmasi Simpan ke Daftar Pegawai
+                    </p>
+                    <p className="mt-0.5 text-emerald-800">
+                      {bulkParsed.validCount === 0
+                        ? 'Tidak ada baris valid. Perbaiki kolom bertanda merah di file Excel Anda lalu unggah ulang.'
+                        : 'Data masih di pratinjau. Tekan tombol hijau di samping untuk langsung menyimpan ke database.'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleClearBulk}
+                      className="h-10 px-3.5 rounded-lg border border-emerald-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        bulkUploading ||
+                        bulkParsed.validCount === 0 ||
+                        (bulkMode === 'skip_existing' && bulkPreview.newCount === 0)
+                      }
+                      onClick={handleBulkUploadSubmit}
+                      className="h-10 px-5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-55 text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      {bulkUploading
+                        ? 'Menyimpan Massal...'
+                        : bulkMode === 'skip_existing'
+                          ? `Simpan & Tambah ${bulkPreview.newCount} Pegawai Baru`
+                          : bulkPreview.newCount > 0 && bulkPreview.existingCount > 0
+                            ? `Simpan (${bulkPreview.newCount} Baru, ${bulkPreview.existingCount} Perbarui)`
+                            : bulkPreview.newCount > 0
+                              ? `Simpan & Tambah ${bulkPreview.newCount} Pegawai Baru`
+                              : `Simpan & Perbarui ${bulkPreview.existingCount} Pegawai`}
+                    </button>
+                  </div>
+                </div>
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="font-semibold text-slate-900">{bulkFileName}</span>
@@ -1283,33 +1315,6 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                         Hanya tambah pegawai baru (lewati yang sudah ada)
                       </option>
                     </select>
-                    <button
-                      type="button"
-                      onClick={handleClearBulk}
-                      className="h-9 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      Batal
-                    </button>
-                    <button
-                      type="button"
-                      disabled={
-                        bulkUploading ||
-                        bulkParsed.validCount === 0 ||
-                        (bulkMode === 'skip_existing' && bulkPreview.newCount === 0)
-                      }
-                      onClick={handleBulkUploadSubmit}
-                      className="h-9 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-55 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      {bulkUploading
-                        ? 'Menyimpan Massal...'
-                        : bulkMode === 'skip_existing'
-                          ? `Tambah ${bulkPreview.newCount} Pegawai Baru`
-                          : bulkPreview.newCount > 0 && bulkPreview.existingCount > 0
-                            ? `Tambah ${bulkPreview.newCount} & Perbarui ${bulkPreview.existingCount}`
-                            : bulkPreview.newCount > 0
-                              ? `Tambah ${bulkPreview.newCount} Pegawai Baru`
-                              : `Perbarui ${bulkPreview.existingCount} Pegawai`}
-                    </button>
                   </div>
                 </div>
 

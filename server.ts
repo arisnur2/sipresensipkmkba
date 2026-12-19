@@ -239,9 +239,10 @@ async function startServer() {
       return;
     }
 
+    const normNip = cleanNip.replace(/\s+/g, '').toLowerCase();
     const user = db
-      .prepare('SELECT * FROM users WHERE nip_nik = ?')
-      .get(cleanNip) as UserRow | undefined;
+      .prepare("SELECT * FROM users WHERE REPLACE(LOWER(nip_nik), ' ', '') = ?")
+      .get(normNip) as UserRow | undefined;
 
     if (!user) {
       res.status(401).json({ error: 'User ID atau Password salah.' });
@@ -690,9 +691,10 @@ async function startServer() {
     const envPasscode = getEnvAdminPasscode();
     const envAdminNip = getEnvAdminNip();
 
+    const normNip = cleanNip.replace(/\s+/g, '').toLowerCase();
     let user = db
-      .prepare('SELECT * FROM users WHERE nip_nik = ?')
-      .get(cleanNip) as UserRow | undefined;
+      .prepare("SELECT * FROM users WHERE REPLACE(LOWER(nip_nik), ' ', '') = ?")
+      .get(normNip) as UserRow | undefined;
 
     // If ADMIN_PASSCODE is configured in env, it overrides / authorizes admin login
     if (envPasscode.length > 0) {
@@ -1774,7 +1776,9 @@ async function startServer() {
       let defaultPasswordHash: string | null = null;
       const failed: Array<{ rowNumber: number; nip_nik: string; error: string }> = [];
 
-      const findByNip = db.prepare('SELECT * FROM users WHERE nip_nik = ?');
+      const findByNip = db.prepare(
+        "SELECT * FROM users WHERE REPLACE(LOWER(nip_nik), ' ', '') = ?"
+      );
       const insertStmt = db.prepare(
         `INSERT INTO users (nip_nik, name, jabatan, unit_poli, status_pegawai, role, jenis_karyawan, lokasi_tugas, lokasi_lat, lokasi_lng, lokasi_radius_m, password_hash, is_active, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
@@ -1868,7 +1872,9 @@ async function startServer() {
             cleanLokasiTugas = 'UPT Puskesmas Kebonagung';
           }
 
-          const existing = findByNip.get(cleanNip) as UserRow | undefined;
+          const existing = findByNip.get(
+            cleanNip.replace(/\s+/g, '').toLowerCase()
+          ) as UserRow | undefined;
           if (existing) {
             if (importMode === 'skip_existing') {
               skipped++;

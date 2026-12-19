@@ -328,10 +328,13 @@ async function inflateRawBytes(compressed: Uint8Array): Promise<Uint8Array> {
     throw new Error('Browser tidak mendukung pembacaan kompresi ZIP (.xlsx). Gunakan format CSV.');
   }
   const ds = new DecompressionStream('deflate-raw');
-  const writer = ds.writable.getWriter();
-  await writer.write(compressed as BufferSource);
-  await writer.close();
-  const buf = await new Response(ds.readable).arrayBuffer();
+  const readPromise = new Response(ds.readable).arrayBuffer();
+  const writePromise = (async () => {
+    const writer = ds.writable.getWriter();
+    await writer.write(compressed as BufferSource);
+    await writer.close();
+  })();
+  const [buf] = await Promise.all([readPromise, writePromise]);
   return new Uint8Array(buf);
 }
 
@@ -533,24 +536,57 @@ function parseWorksheetMatrix(sheetXml: string, sharedStrings: string[]): string
 
 export async function parseEmployeeUploadFile(file: File): Promise<ParsedEmployeeFile> {
   const lower = file.name.toLowerCase();
-  if (lower.endsWith('.csv') || lower.endsWith('.txt')) {
+  if (lower.endsWith('.csv') || lower.endsWith('.tsv') || lower.endsWith('.txt')) {
     const text = await file.text();
     const matrix = parseCsvMatrix(text);
     return buildValidatedRows(matrix);
   }
 
-  if (lower.endsWith('.xlsx')) {
-    const buf = await file.arrayBuffer();
-    const entries = await unzipXlsxEntries(buf);
-    const sharedStrings = parseSharedStrings(getZipEntry(entries, 'xl/sharedStrings.xml'));
-    const sheetPath = resolveFirstSheetPath(entries);
-    const sheetXml = getZipEntry(entries, sheetPath);
-    if (!sheetXml) {
-      throw new Error('Sheet pertama tidak ditemukan di dalam file Excel (.xlsx).');
-    }
-    const matrix = parseWorksheetMatrix(sheetXml, sharedStrings);
-    return buildValidatedRows(matrix);
+  if (lower.endsWith('.xls')) {
+    throw new Error(
+      'Format Excel lama (.xls) tidak didukung. Buka file di Excel lalu pilih Save As → Excel Workbook (.xlsx) atau CSV (.csv).'
+    );
   }
 
-  throw new Error('Format file harus .xlsx (Excel) atau .csv.');
+  if (lower.endsWith('.xlsx')) {
+    const buf = await file.arrayBuffer();
+    const head = new Uint8Array(buf.slice(0, 4));
+    if (head.length === 4 && head[0] === 0xd0 && head[1] === 0xcf && head[2] === 0x11 && head[3] === 0xe0) {
+      throw new Error(
+        'Isi file berformat Excel lama (.xls). Buka file di Excel lalu simpan ulang sebagai .xlsx (Excel Workbook) atau .csv.'
+      );
+    }
+    const entries = await unzipXlsxEntries(buf);
+    const sharedStrings = parseSharedStrings(getZipEntry(entries, 'xl/sharedStrings.xml'));
+    const primaryPath = resolveFirstSheetPath(entries);
+    const allSheetPaths = Array.from(entries.keys())
+      .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k))
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    const candidatePaths = [
+      primaryPath,
+      ...allSheetPaths.filter((p) => p.toLowerCase() !== primaryPath.toLowerCase()),
+    ];
+
+    let lastHeaderError: Error | null = null;
+    for (const path of candidatePaths) {
+      const sheetXml = getZipEntry(entries, path);
+      if (!sheetXml) continue;
+      const matrix = parseWorksheetMatrix(sheetXml, sharedStrings);
+      try {
+        const parsed = buildValidatedRows(matrix);
+        if (parsed.rows.length > 0 || candidatePaths.length === 1) {
+          return parsed;
+        }
+      } catch (err) {
+        lastHeaderError = err instanceof Error ? err : new Error(String(err));
+      }
+    }
+
+    if (lastHeaderError) {
+      throw lastHeaderError;
+    }
+    throw new Error('Sheet berisi data pegawai tidak ditemukan di dalam file Excel (.xlsx).');
+  }
+
+  throw new Error('Format file harus .xlsx (Excel), .csv, atau .tsv.');
 }

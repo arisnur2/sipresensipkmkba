@@ -142,7 +142,9 @@ if (!fs.existsSync(DATA_DIR)) {
 
 const DB_PATH = path.join(DATA_DIR, 'puskesmas_kebonagung.db');
 export const db = new Database(DB_PATH);
-db.pragma('journal_mode = WAL');
+db.pragma('busy_timeout = 5000');
+db.pragma('journal_mode = DELETE');
+db.pragma('synchronous = FULL');
 db.pragma('foreign_keys = ON');
 
 db.exec(`

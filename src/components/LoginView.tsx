@@ -1,15 +1,19 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import QRCode from 'qrcode';
 import {
   ArrowRight,
   BellRing,
   Briefcase,
   CalendarCheck,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
   Compass,
+  Copy,
+  Download,
   Eye,
   EyeOff,
   FileText,
@@ -17,6 +21,7 @@ import {
   LogIn,
   LogOut,
   MapPin,
+  QrCode,
   RefreshCw,
   ShieldCheck,
   UserCheck,
@@ -105,6 +110,8 @@ interface QuickReceipt {
 }
 
 type QuickOption = 'daily_in' | 'daily_out' | 'tugas_luar' | 'izin_sakit' | 'activity';
+
+const APP_QR_URL = 'https://sipresensipkmkba.pasa.workers.dev/';
 
 const SHOWCASE_SLIDES = [
   {
@@ -206,6 +213,40 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [slideIdx, setSlideIdx] = useState(0);
   const [failedSlides, setFailedSlides] = useState<Record<number, boolean>>({});
   const [emblemFailed, setEmblemFailed] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [qrCopied, setQrCopied] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    QRCode.toDataURL(APP_QR_URL, {
+      width: 512,
+      margin: 2,
+      errorCorrectionLevel: 'M',
+      color: {
+        dark: '#0f172a',
+        light: '#ffffff',
+      },
+    })
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setQrDataUrl(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleCopyQrUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(APP_QR_URL);
+      setQrCopied(true);
+      setTimeout(() => setQrCopied(false), 2000);
+    } catch {
+      // clipboard unavailable in restricted iframe
+    }
+  };
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -458,6 +499,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Jam &amp; Shift
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollToSection('kode-qr')}
+                className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Kode QR
               </button>
               <button
                 type="button"
@@ -1256,6 +1304,74 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   </>
                 )}
               </motion.div>
+            </div>
+          </div>
+        </section>
+
+        {/* Scannable QR Code Access Card */}
+        <section
+          id="kode-qr"
+          className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-8"
+        >
+          <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 flex flex-col md:flex-row items-center gap-6 sm:gap-8">
+            <div className="bg-white border border-slate-200 rounded-2xl p-3 shrink-0">
+              {qrDataUrl ? (
+                <img
+                  src={qrDataUrl}
+                  alt={`Kode QR ${APP_QR_URL}`}
+                  className="w-36 h-36 sm:w-40 sm:h-40 block"
+                />
+              ) : (
+                <div className="w-36 h-36 sm:w-40 sm:h-40 flex items-center justify-center text-slate-400 bg-slate-50 rounded-xl">
+                  <QrCode className="w-10 h-10" />
+                </div>
+              )}
+            </div>
+
+            <div className="flex-1 text-center md:text-left space-y-2.5 min-w-0">
+              <div className="inline-flex items-center gap-2 text-xs font-semibold text-emerald-700">
+                <QrCode className="w-4 h-4" />
+                <span>Akses Cepat dari Ponsel</span>
+              </div>
+              <h2 className="text-lg sm:text-xl font-bold text-slate-900 font-display">
+                Scan Kode QR untuk Membuka Absensi
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed max-w-2xl">
+                Arahkan kamera HP ke kode QR di samping untuk langsung membuka aplikasi presensi pegawai {puskesmasName}. Anda juga dapat mengunduh gambar QR ini untuk dicetak dan dipasang di area masuk puskesmas atau pustu.
+              </p>
+              <p className="text-xs sm:text-sm font-mono font-semibold text-slate-800 break-all pt-0.5">
+                {APP_QR_URL}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center md:justify-end gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleCopyQrUrl}
+                className="h-10 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {qrCopied ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-700" />
+                    <span className="text-emerald-700">Tersalin</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5 text-slate-600" />
+                    <span>Salin Alamat</span>
+                  </>
+                )}
+              </button>
+              {qrDataUrl && (
+                <a
+                  href={qrDataUrl}
+                  download="QR_SIPRESENSI_Puskesmas_Kebonagung.png"
+                  className="h-10 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Unduh QR (PNG)</span>
+                </a>
+              )}
             </div>
           </div>
         </section>

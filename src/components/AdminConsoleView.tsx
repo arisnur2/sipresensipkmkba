@@ -202,7 +202,10 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     text: string;
   } | null>(null);
 
-  const existingNipSet = useMemo(() => new Set(users.map((u) => u.nip_nik)), [users]);
+  const existingNipSet = useMemo(
+    () => new Set(users.map((u) => u.nip_nik.replace(/\s+/g, '').toLowerCase())),
+    [users]
+  );
 
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
@@ -225,12 +228,13 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     let duplicateInFile = 0;
     const rowStatuses = bulkParsed.rows.map((r) => {
       if (r.errors.length > 0) return 'error' as const;
-      if (seen.has(r.nip_nik)) {
+      const normKey = r.nip_nik.replace(/\s+/g, '').toLowerCase();
+      if (seen.has(normKey)) {
         duplicateInFile++;
         return 'duplicate' as const;
       }
-      seen.add(r.nip_nik);
-      if (existingNipSet.has(r.nip_nik)) {
+      seen.add(normKey);
+      if (existingNipSet.has(normKey)) {
         existingCount++;
         return 'existing' as const;
       }
@@ -1173,7 +1177,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                   </h3>
                 </div>
                 <p className="text-xs text-slate-500">
-                  Unduh format Excel (.xlsx), lengkapi data pegawai Induk, Pustu/Polindes (dengan koordinat desa), atau Rawat Inap, lalu unggah kembali sekaligus.
+                  Unduh format Excel (.xlsx) berisi kolom <strong>NO, NAMA, USER ID, PASSWORD</strong> (serta kolom opsional unit/lokasi Pustu atau Rawat Inap), lalu unggah kembali sekaligus.
                 </p>
               </div>
 
@@ -1322,9 +1326,10 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                   <table className="w-full text-left border-collapse">
                     <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
                       <tr>
-                        <th className="py-2.5 px-3">Baris</th>
+                        <th className="py-2.5 px-3">No</th>
+                        <th className="py-2.5 px-3">Nama</th>
                         <th className="py-2.5 px-3">User ID</th>
-                        <th className="py-2.5 px-3">Nama &amp; Jabatan</th>
+                        <th className="py-2.5 px-3">Password</th>
                         <th className="py-2.5 px-3">Unit / Status</th>
                         <th className="py-2.5 px-3">Kategori &amp; Lokasi GPS</th>
                         <th className="py-2.5 px-3">Status Unggah</th>
@@ -1339,14 +1344,21 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                             className={rowStatus === 'error' ? 'bg-red-50/40' : ''}
                           >
                             <td className="py-2 px-3 font-mono tabular-nums text-slate-500">
-                              {r.rowNumber}
-                            </td>
-                            <td className="py-2 px-3 font-mono tabular-nums text-slate-900">
-                              {r.nip_nik || '-'}
+                              {i + 1}
                             </td>
                             <td className="py-2 px-3">
                               <p className="font-semibold text-slate-900">{r.name || '-'}</p>
                               <p className="text-[11px] text-slate-500">{r.jabatan || '-'}</p>
+                            </td>
+                            <td className="py-2 px-3 font-mono tabular-nums text-slate-900">
+                              {r.nip_nik || '-'}
+                            </td>
+                            <td className="py-2 px-3 font-mono tabular-nums text-slate-700">
+                              {r.password
+                                ? r.password === 'pkmkba1234'
+                                  ? 'pkmkba1234'
+                                  : `Diatur (${r.password.length} kar.)`
+                                : 'pkmkba1234 (default)'}
                             </td>
                             <td className="py-2 px-3 text-slate-600">
                               {r.unit_poli || '-'} · {r.status_pegawai}
@@ -1436,22 +1448,6 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                User ID
-              </label>
-              <input
-                type="text"
-                required
-                minLength={3}
-                maxLength={32}
-                value={newNip}
-                onChange={(e) => setNewNip(e.target.value)}
-                placeholder="Contoh: pkm01 atau NIP/NIK"
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 text-xs font-mono"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Nama Lengkap &amp; Gelar
               </label>
               <input
@@ -1461,6 +1457,22 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                 onChange={(e) => setNewName(e.target.value)}
                 placeholder="Nama pegawai"
                 className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                User ID
+              </label>
+              <input
+                type="text"
+                required
+                minLength={3}
+                maxLength={32}
+                value={newNip}
+                onChange={(e) => setNewNip(e.target.value)}
+                placeholder="Contoh: kebonagung123"
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 text-xs font-mono"
               />
             </div>
 
@@ -1969,22 +1981,24 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="py-3 px-4">Pegawai &amp; User ID</th>
+                    <th className="py-3 px-3">No</th>
+                    <th className="py-3 px-3">Nama</th>
+                    <th className="py-3 px-3">User ID</th>
+                    <th className="py-3 px-3">Password</th>
                     <th className="py-3 px-3">Kategori &amp; Lokasi GPS</th>
                     <th className="py-3 px-3">Level Akses</th>
-                    <th className="py-3 px-3">Password</th>
                     <th className="py-3 px-4 text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
                   {filteredUsers.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-6 px-4 text-center text-slate-500">
+                      <td colSpan={7} className="py-6 px-4 text-center text-slate-500">
                         Tidak ada pegawai yang cocok dengan pencarian &quot;{userSearch}&quot;.
                       </td>
                     </tr>
                   ) : (
-                    filteredUsers.map((u) => {
+                    filteredUsers.map((u, idx) => {
                       const isRecent = recentUploadNips.has(u.nip_nik);
                       return (
                         <tr
@@ -1993,7 +2007,10 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                             isRecent ? 'bg-emerald-50/45' : ''
                           }`}
                         >
-                          <td className="py-2.5 px-4">
+                          <td className="py-2.5 px-3 font-mono tabular-nums text-slate-500">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2.5 px-3">
                             <p className="font-semibold text-slate-900">
                               {u.name}
                               {isRecent && (
@@ -2002,46 +2019,49 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                                 </span>
                               )}
                             </p>
-                            <p className="font-mono tabular-nums text-slate-500">
-                              {u.nip_nik} · {u.jabatan} · {u.unit_poli} ({u.status_pegawai})
+                            <p className="text-[11px] text-slate-500">
+                              {u.jabatan} · {u.unit_poli} ({u.status_pegawai})
                             </p>
                           </td>
-                      <td className="py-2.5 px-3 text-slate-700">
-                        <p className="font-semibold text-slate-800">
-                          {EMPLOYEE_CATEGORY_LABELS[u.jenis_karyawan]}
-                        </p>
-                        <p className="text-[11px] text-slate-500">
-                          {u.lokasi_tugas}
-                          {u.jenis_karyawan === 'pustu_polindes' &&
-                            u.lokasi_lat !== null &&
-                            u.lokasi_lng !== null && (
-                              <span className="font-mono tabular-nums ml-1">
-                                ({u.lokasi_lat.toFixed(4)}, {u.lokasi_lng.toFixed(4)} ·{' '}
-                                {u.lokasi_radius_m || 100}m)
-                              </span>
-                            )}
-                        </p>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <span
-                          className={`font-semibold ${
-                            u.role === 'admin' ? 'text-emerald-700' : 'text-slate-700'
-                          }`}
-                        >
-                          {u.role === 'admin' ? 'Admin' : 'Pegawai'}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <span
-                          className={
-                            u.has_password
-                              ? 'text-emerald-700 font-medium'
-                              : 'text-amber-700 font-medium'
-                          }
-                        >
-                          {u.has_password ? 'Aktif' : 'Belum Diatur'}
-                        </span>
-                      </td>
+                          <td className="py-2.5 px-3 font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                            {u.nip_nik}
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <span
+                              className={
+                                u.has_password
+                                  ? 'text-emerald-700 font-medium'
+                                  : 'text-amber-700 font-medium'
+                              }
+                            >
+                              {u.has_password ? 'Aktif' : 'Belum Diatur'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-700">
+                            <p className="font-semibold text-slate-800">
+                              {EMPLOYEE_CATEGORY_LABELS[u.jenis_karyawan]}
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              {u.lokasi_tugas}
+                              {u.jenis_karyawan === 'pustu_polindes' &&
+                                u.lokasi_lat !== null &&
+                                u.lokasi_lng !== null && (
+                                  <span className="font-mono tabular-nums ml-1">
+                                    ({u.lokasi_lat.toFixed(4)}, {u.lokasi_lng.toFixed(4)} ·{' '}
+                                    {u.lokasi_radius_m || 100}m)
+                                  </span>
+                                )}
+                            </p>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <span
+                              className={`font-semibold ${
+                                u.role === 'admin' ? 'text-emerald-700' : 'text-slate-700'
+                              }`}
+                            >
+                              {u.role === 'admin' ? 'Admin' : 'Pegawai'}
+                            </span>
+                          </td>
                       <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-2">
                         <button
                           type="button"

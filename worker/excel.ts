@@ -611,8 +611,10 @@ export async function generateEmployeeTemplateBytes(
 ): Promise<Uint8Array> {
   const settings = await getSettings(db);
   const headers = [
-    'nip_nik',
-    'name',
+    'NO',
+    'NAMA',
+    'USER ID',
+    'PASSWORD',
     'jabatan',
     'unit_poli',
     'status_pegawai',
@@ -622,13 +624,14 @@ export async function generateEmployeeTemplateBytes(
     'lokasi_lat',
     'lokasi_lng',
     'lokasi_radius_m',
-    'password',
   ];
 
   const sampleRows: Array<Array<CellValue>> = [
     [
-      '198805122015032001',
+      1,
       'Contoh Pegawai Induk, S.Kep.Ns',
+      'kebonagung123',
+      'pkmkba1234',
       'Perawat Pertama',
       'Poli Umum',
       'PNS',
@@ -638,11 +641,12 @@ export async function generateEmployeeTemplateBytes(
       '',
       '',
       '',
-      '',
     ],
     [
-      '199307212019032004',
+      2,
       'Contoh Bidan Pustu Desa, A.Md.Keb',
+      'kebonagung124',
+      'pkmkba1234',
       'Bidan Desa',
       'Pustu Desa Ploso',
       'PPPK',
@@ -652,11 +656,12 @@ export async function generateEmployeeTemplateBytes(
       -8.2215,
       111.161,
       150,
-      '',
     ],
     [
-      '3501054408980002',
+      3,
       'Contoh Perawat Rawat Inap, S.Kep',
+      'kebonagung125',
+      'pkmkba1234',
       'Perawat Jaga Shift',
       'Rawat Inap / UGD',
       'BLUD',
@@ -666,19 +671,20 @@ export async function generateEmployeeTemplateBytes(
       '',
       '',
       '',
-      '',
     ],
   ];
 
   let dataRows = sampleRows;
   if (withExistingData) {
     const usersRes = await db
-      .prepare('SELECT * FROM users ORDER BY role ASC, name ASC')
+      .prepare('SELECT * FROM users ORDER BY role ASC, name COLLATE NOCASE ASC')
       .all<Record<string, unknown>>();
     if (usersRes.results.length > 0) {
-      dataRows = usersRes.results.map((u) => [
-        String(u.nip_nik || ''),
+      dataRows = usersRes.results.map((u, idx) => [
+        idx + 1,
         String(u.name || ''),
+        String(u.nip_nik || ''),
+        '',
         String(u.jabatan || ''),
         String(u.unit_poli || ''),
         String(u.status_pegawai || 'PNS'),
@@ -690,14 +696,13 @@ export async function generateEmployeeTemplateBytes(
         u.lokasi_radius_m !== null && u.lokasi_radius_m !== undefined
           ? Number(u.lokasi_radius_m)
           : '',
-        '',
       ]);
     }
   }
 
   const sheet1: SheetSpec = {
     name: 'Data Pegawai',
-    colWidths: [22, 32, 24, 22, 16, 12, 18, 28, 14, 14, 16, 18],
+    colWidths: [6, 34, 22, 18, 22, 22, 16, 12, 18, 28, 14, 14, 16],
     frozenRows: 1,
     merges: [],
     rows: [
@@ -705,30 +710,31 @@ export async function generateEmployeeTemplateBytes(
       ...dataRows.map((row) => ({
         cells: row.map((v, idx) => ({
           value: v,
-          style: idx >= 8 && idx <= 10 ? 7 : 6,
+          style: idx === 0 || (idx >= 10 && idx <= 12) ? 7 : 6,
         })),
       })),
     ],
   };
 
   const guideRows: Array<[string, string, string]> = [
-    ['nip_nik', 'Wajib', 'User ID (bisa berupa NIP 18 digit, NIK 16 digit, atau ID kustom 3–32 karakter). Simpan sebagai teks agar angka tidak berubah.'],
-    ['name', 'Wajib', 'Nama lengkap dan gelar pegawai (minimal 3 karakter).'],
-    ['jabatan', 'Wajib', 'Jabatan pegawai, contoh: Dokter Umum, Bidan Desa, Perawat Pelaksana.'],
-    ['unit_poli', 'Wajib', 'Unit kerja / Poli / Pustu / Polindes pegawai.'],
+    ['NO', 'Opsional', 'Nomor urut baris (diabaikan saat upload).'],
+    ['NAMA', 'Wajib', 'Nama lengkap dan gelar pegawai (minimal 3 karakter).'],
+    ['USER ID', 'Wajib', 'User ID login pegawai (contoh: kebonagung123, NIP, atau NIK; 3–32 karakter). Simpan sebagai teks.'],
+    ['PASSWORD', 'Opsional', 'Password login (minimal 6 karakter). Kosongkan untuk memakai default pkmkba1234 (pegawai baru) atau mempertahankan password lama.'],
+    ['jabatan', 'Opsional', 'Jabatan pegawai (jika kosong diisi otomatis: Pegawai Puskesmas).'],
+    ['unit_poli', 'Opsional', 'Unit kerja / Poli / Pustu / Polindes (jika kosong diisi otomatis: UPT Puskesmas Kebonagung).'],
     ['status_pegawai', 'Opsional', 'Isi salah satu: PNS, PPPK, PPPK PW, BLUD, Honorer, atau Ponkesdes (default: PNS).'],
     ['role', 'Opsional', 'Isi pegawai atau admin (default: pegawai).'],
-    ['jenis_karyawan', 'Wajib', 'Isi: induk (Puskesmas Induk), pustu_polindes (Gedung Desa), atau rawat_inap (3 Shift).'],
+    ['jenis_karyawan', 'Opsional', 'Isi: induk (default), pustu_polindes (Gedung Desa), atau rawat_inap (3 Shift).'],
     ['lokasi_tugas', 'Opsional/Desa', 'Nama gedung Pustu/Polindes desa jika jenis_karyawan = pustu_polindes.'],
     ['lokasi_lat', 'Wajib jika Pustu', 'Koordinat Latitude gedung Pustu/Polindes (contoh: -8.2215). Kosongkan untuk induk/rawat_inap.'],
     ['lokasi_lng', 'Wajib jika Pustu', 'Koordinat Longitude gedung Pustu/Polindes (contoh: 111.1610). Kosongkan untuk induk/rawat_inap.'],
     ['lokasi_radius_m', 'Opsional', 'Batas radius GPS Pustu/Polindes dalam meter (25–10000, default 150).'],
-    ['password', 'Opsional', 'Kosongkan untuk memakai password default pkmkba1234 (pegawai baru) atau mempertahankan password lama.'],
   ];
 
   const sheet2: SheetSpec = {
     name: 'Petunjuk Pengisian',
-    colWidths: [20, 18, 80],
+    colWidths: [20, 18, 86],
     frozenRows: 1,
     merges: [],
     rows: [

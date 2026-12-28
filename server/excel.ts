@@ -327,8 +327,10 @@ export async function generateEmployeeTemplateBuffer(withExistingData = false): 
   });
 
   const headers = [
-    'nip_nik',
-    'name',
+    'NO',
+    'NAMA',
+    'USER ID',
+    'PASSWORD',
     'jabatan',
     'unit_poli',
     'status_pegawai',
@@ -338,7 +340,6 @@ export async function generateEmployeeTemplateBuffer(withExistingData = false): 
     'lokasi_lat',
     'lokasi_lng',
     'lokasi_radius_m',
-    'password',
   ];
 
   const headerRow = ws1.addRow(headers);
@@ -351,8 +352,10 @@ export async function generateEmployeeTemplateBuffer(withExistingData = false): 
 
   const sampleRows: Array<Array<string | number>> = [
     [
-      '198805122015032001',
+      1,
       'Contoh Pegawai Induk, S.Kep.Ns',
+      'kebonagung123',
+      'pkmkba1234',
       'Perawat Pertama',
       'Poli Umum',
       'PNS',
@@ -362,11 +365,12 @@ export async function generateEmployeeTemplateBuffer(withExistingData = false): 
       '',
       '',
       '',
-      '',
     ],
     [
-      '199307212019032004',
+      2,
       'Contoh Bidan Pustu Desa, A.Md.Keb',
+      'kebonagung124',
+      'pkmkba1234',
       'Bidan Desa',
       'Pustu Desa Ploso',
       'PPPK',
@@ -376,11 +380,12 @@ export async function generateEmployeeTemplateBuffer(withExistingData = false): 
       -8.2215,
       111.161,
       150,
-      '',
     ],
     [
-      '3501054408980002',
+      3,
       'Contoh Perawat Rawat Inap, S.Kep',
+      'kebonagung125',
+      'pkmkba1234',
       'Perawat Jaga Shift',
       'Rawat Inap / UGD',
       'BLUD',
@@ -390,19 +395,20 @@ export async function generateEmployeeTemplateBuffer(withExistingData = false): 
       '',
       '',
       '',
-      '',
     ],
   ];
 
   let dataRows: Array<Array<string | number>> = sampleRows;
   if (withExistingData) {
     const users = db
-      .prepare('SELECT * FROM users ORDER BY role ASC, name ASC')
+      .prepare('SELECT * FROM users ORDER BY role ASC, name COLLATE NOCASE ASC')
       .all() as Array<Record<string, unknown>>;
     if (users.length > 0) {
-      dataRows = users.map((u) => [
-        String(u.nip_nik || ''),
+      dataRows = users.map((u, idx) => [
+        idx + 1,
         String(u.name || ''),
+        String(u.nip_nik || ''),
+        '',
         String(u.jabatan || ''),
         String(u.unit_poli || ''),
         String(u.status_pegawai || 'PNS'),
@@ -414,20 +420,21 @@ export async function generateEmployeeTemplateBuffer(withExistingData = false): 
         u.lokasi_radius_m !== null && u.lokasi_radius_m !== undefined
           ? Number(u.lokasi_radius_m)
           : '',
-        '',
       ]);
     }
   }
 
   for (const rowValues of dataRows) {
     const r = ws1.addRow(rowValues);
-    r.getCell(1).numFmt = '@';
+    r.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
+    r.getCell(3).numFmt = '@';
+    r.getCell(4).numFmt = '@';
   }
 
-  [22, 32, 24, 22, 16, 12, 18, 28, 14, 14, 16, 18].forEach((w, i) => {
+  [6, 34, 22, 18, 22, 22, 16, 12, 18, 28, 14, 14, 16].forEach((w, i) => {
     const col = ws1.getColumn(i + 1);
     col.width = w;
-    if (i === 0) col.numFmt = '@';
+    if (i === 2 || i === 3) col.numFmt = '@';
   });
 
   // Sheet 2: Petunjuk Pengisian
@@ -439,23 +446,24 @@ export async function generateEmployeeTemplateBuffer(withExistingData = false): 
   });
 
   const guideRows = [
-    ['nip_nik', 'Wajib', 'User ID (bisa berupa NIP 18 digit, NIK 16 digit, atau ID kustom 3–32 karakter). Simpan sebagai teks agar angka tidak berubah.'],
-    ['name', 'Wajib', 'Nama lengkap dan gelar pegawai (minimal 3 karakter).'],
-    ['jabatan', 'Wajib', 'Jabatan pegawai, contoh: Dokter Umum, Bidan Desa, Perawat Pelaksana.'],
-    ['unit_poli', 'Wajib', 'Unit kerja / Poli / Pustu / Polindes pegawai.'],
+    ['NO', 'Opsional', 'Nomor urut baris (diabaikan saat upload).'],
+    ['NAMA', 'Wajib', 'Nama lengkap dan gelar pegawai (minimal 3 karakter).'],
+    ['USER ID', 'Wajib', 'User ID login pegawai (contoh: kebonagung123, NIP, atau NIK; 3–32 karakter). Simpan sebagai teks.'],
+    ['PASSWORD', 'Opsional', 'Password login (minimal 6 karakter). Kosongkan untuk memakai default pkmkba1234 (pegawai baru) atau mempertahankan password lama.'],
+    ['jabatan', 'Opsional', 'Jabatan pegawai (jika kosong diisi otomatis: Pegawai Puskesmas).'],
+    ['unit_poli', 'Opsional', 'Unit kerja / Poli / Pustu / Polindes (jika kosong diisi otomatis: UPT Puskesmas Kebonagung).'],
     ['status_pegawai', 'Opsional', 'Isi salah satu: PNS, PPPK, PPPK PW, BLUD, Honorer, atau Ponkesdes (default: PNS).'],
     ['role', 'Opsional', 'Isi pegawai atau admin (default: pegawai).'],
-    ['jenis_karyawan', 'Wajib', 'Isi: induk (Puskesmas Induk), pustu_polindes (Gedung Desa), atau rawat_inap (3 Shift).'],
+    ['jenis_karyawan', 'Opsional', 'Isi: induk (default), pustu_polindes (Gedung Desa), atau rawat_inap (3 Shift).'],
     ['lokasi_tugas', 'Opsional/Desa', 'Nama gedung Pustu/Polindes desa jika jenis_karyawan = pustu_polindes.'],
     ['lokasi_lat', 'Wajib jika Pustu', 'Koordinat Latitude gedung Pustu/Polindes (contoh: -8.2215). Kosongkan untuk induk/rawat_inap.'],
     ['lokasi_lng', 'Wajib jika Pustu', 'Koordinat Longitude gedung Pustu/Polindes (contoh: 111.1610). Kosongkan untuk induk/rawat_inap.'],
     ['lokasi_radius_m', 'Opsional', 'Batas radius GPS Pustu/Polindes dalam meter (25–10000, default 150).'],
-    ['password', 'Opsional', 'Kosongkan untuk memakai password default pkmkba1234 (pegawai baru) atau mempertahankan password lama.'],
   ];
   for (const gr of guideRows) {
     ws2.addRow(gr);
   }
-  [20, 18, 80].forEach((w, i) => {
+  [20, 18, 86].forEach((w, i) => {
     ws2.getColumn(i + 1).width = w;
   });
 

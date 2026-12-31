@@ -115,25 +115,27 @@ export const ActivityAttendanceView: React.FC<ActivityAttendanceViewProps> = ({
       let lng: number | null = null;
       let accuracy: number | null = null;
 
-      if (activeSchedule.require_gps === 1 && statusChoice === 'Hadir') {
-        const pos = await getBrowserGps();
-        lat = pos.lat;
-        lng = pos.lng;
-        accuracy = pos.accuracy;
-        const dist = haversineMeters(lat, lng, settings.lat, settings.lng);
-        if (dist > activeSchedule.radius_meters) {
-          throw new Error(
-            `Lokasi Anda berjarak ${dist} m dari lokasi kegiatan (maksimal ${activeSchedule.radius_meters} m). Pilih status "Tugas Luar" jika sedang bertugas di lapangan.`
-          );
-        }
-      } else {
-        try {
+      if (settings.gps_verification_enabled) {
+        if (activeSchedule.require_gps === 1 && statusChoice === 'Hadir') {
           const pos = await getBrowserGps();
           lat = pos.lat;
           lng = pos.lng;
           accuracy = pos.accuracy;
-        } catch {
-          // optional when GPS not strictly required
+          const dist = haversineMeters(lat, lng, settings.lat, settings.lng);
+          if (dist > activeSchedule.radius_meters) {
+            throw new Error(
+              `Lokasi Anda berjarak ${dist} m dari lokasi kegiatan (maksimal ${activeSchedule.radius_meters} m). Pilih status "Tugas Luar" jika sedang bertugas di lapangan.`
+            );
+          }
+        } else {
+          try {
+            const pos = await getBrowserGps();
+            lat = pos.lat;
+            lng = pos.lng;
+            accuracy = pos.accuracy;
+          } catch {
+            // optional when GPS not strictly required
+          }
         }
       }
 
@@ -302,9 +304,11 @@ export const ActivityAttendanceView: React.FC<ActivityAttendanceViewProps> = ({
                         <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                         <span>
                           {item.location_name}{' '}
-                          {item.require_gps === 1
-                            ? `(GPS maks ${item.radius_meters}m)`
-                            : '(Tanpa batas jarak)'}
+                          {!settings.gps_verification_enabled
+                            ? '(Verifikasi GPS nonaktif)'
+                            : item.require_gps === 1
+                              ? `(GPS maks ${item.radius_meters}m)`
+                              : '(Tanpa batas jarak)'}
                         </span>
                       </p>
                     </div>
@@ -457,8 +461,10 @@ export const ActivityAttendanceView: React.FC<ActivityAttendanceViewProps> = ({
                   className="h-10 px-5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
                 >
                   {submitting
-                    ? 'Memverifikasi...'
-                    : activeSchedule.require_gps === 1 && statusChoice === 'Hadir'
+                    ? 'Menyimpan...'
+                    : settings.gps_verification_enabled &&
+                        activeSchedule.require_gps === 1 &&
+                        statusChoice === 'Hadir'
                       ? 'Verifikasi GPS & Simpan'
                       : 'Simpan Kehadiran'}
                 </button>

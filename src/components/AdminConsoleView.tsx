@@ -2138,6 +2138,37 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
             </button>
           </div>
 
+          <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-bold text-slate-900">
+                Verifikasi Sensor GPS Perangkat (Geolocation)
+              </p>
+              <p className="text-xs text-slate-600 mt-0.5">
+                {formSettings.gps_verification_enabled
+                  ? 'Aktif — Absensi memverifikasi koordinat GPS dan batas radius Puskesmas / Pustu / kegiatan.'
+                  : 'Nonaktif sementara — Pegawai dapat absen masuk, pulang, dan kegiatan tanpa sensor GPS maupun batas radius.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={formSettings.gps_verification_enabled}
+              onClick={() =>
+                setFormSettings({
+                  ...formSettings,
+                  gps_verification_enabled: !formSettings.gps_verification_enabled,
+                })
+              }
+              className={`h-9 px-3.5 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                formSettings.gps_verification_enabled
+                  ? 'bg-emerald-700 border-emerald-700 text-white hover:bg-emerald-800'
+                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              {formSettings.gps_verification_enabled ? 'GPS: Aktif' : 'GPS: Nonaktif'}
+            </button>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">

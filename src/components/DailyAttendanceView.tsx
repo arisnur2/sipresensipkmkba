@@ -113,10 +113,14 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
     }
   }, []);
 
+  const gpsEnabled = settings.gps_verification_enabled === true;
+
   useEffect(() => {
     loadToday();
-    refreshGps();
-  }, [loadToday, refreshGps]);
+    if (gpsEnabled) {
+      refreshGps();
+    }
+  }, [loadToday, refreshGps, gpsEnabled]);
 
   useEffect(() => {
     const updateClock = () => {
@@ -209,7 +213,7 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
   const handleCheckIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
-    if (mode === 'Hadir' && missingPustuCoords) {
+    if (gpsEnabled && mode === 'Hadir' && missingPustuCoords) {
       setFeedback({
         type: 'error',
         text: 'Titik GPS Pustu/Polindes desa Anda belum diatur oleh Admin. Hubungi Admin atau gunakan mode Tugas Luar.',
@@ -219,7 +223,7 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
     setSubmitting(true);
     try {
       let currentGps = gps;
-      if ((mode === 'Hadir' || mode === 'Tugas Luar') && !currentGps) {
+      if (gpsEnabled && (mode === 'Hadir' || mode === 'Tugas Luar') && !currentGps) {
         currentGps = await getBrowserGps();
         setGps(currentGps);
       }
@@ -260,16 +264,19 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
     setFeedback(null);
     setSubmitting(true);
     try {
-      const currentGps = await getBrowserGps();
-      setGps(currentGps);
+      let currentGps: GpsPosition | null = null;
+      if (gpsEnabled) {
+        currentGps = await getBrowserGps();
+        setGps(currentGps);
+      }
 
       const res = await apiFetch<{ record: DailyAttendance }>(
         '/api/attendance/daily/check-out',
         {
           method: 'POST',
           body: JSON.stringify({
-            lat: currentGps.lat,
-            lng: currentGps.lng,
+            lat: currentGps?.lat ?? null,
+            lng: currentGps?.lng ?? null,
             note: note.trim(),
           }),
         }
@@ -419,7 +426,9 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
                   </p>
                   <p className="text-xs text-slate-500">
                     {today.check_out_time
-                      ? `Jarak ${today.check_out_distance_m ?? '-'} m dari ${targetLocationName}`
+                      ? today.check_out_distance_m !== null
+                        ? `Jarak ${today.check_out_distance_m} m dari ${targetLocationName}`
+                        : `Tercatat tanpa verifikasi GPS`
                       : today.shift_type === 'pagi'
                         ? `Jadwal pulang mulai ${settings.shift_pagi_end} WIB`
                         : today.shift_type === 'sore'
@@ -446,7 +455,7 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
                         htmlFor="checkout-note"
                         className="block text-xs font-semibold text-slate-700 mb-1.5"
                       >
-                        Catatan Pulang (Opsional, wajib jika di luar radius tugas luar)
+                        Catatan Pulang (Opsional{gpsEnabled ? ', wajib jika di luar radius tugas luar' : ''})
                       </label>
                       <input
                         id="checkout-note"
@@ -466,8 +475,12 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
                       <LogOut className="w-4 h-4" />
                       <span>
                         {submitting
-                          ? 'Memverifikasi GPS & Menyimpan...'
-                          : 'Catat Absen Pulang (GPS)'}
+                          ? gpsEnabled
+                            ? 'Memverifikasi GPS & Menyimpan...'
+                            : 'Menyimpan...'
+                          : gpsEnabled
+                            ? 'Catat Absen Pulang (GPS)'
+                            : 'Catat Absen Pulang'}
                       </span>
                     </button>
                   </div>
@@ -593,7 +606,11 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
                   </strong>
                 </span>
                 <span className="font-mono tabular-nums">
-                  {gps ? `Akurasi ±${gps.accuracy} m` : 'Menunggu GPS'}
+                  {!gpsEnabled
+                    ? 'GPS nonaktif sementara'
+                    : gps
+                      ? `Akurasi ±${gps.accuracy} m`
+                      : 'Menunggu GPS'}
                 </span>
               </div>
 
@@ -601,7 +618,8 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
                 type="submit"
                 disabled={
                   submitting ||
-                  (mode === 'Hadir' &&
+                  (gpsEnabled &&
+                    mode === 'Hadir' &&
                     (missingPustuCoords || (gps !== null && !withinRadius)))
                 }
                 className="w-full h-11 px-5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-55 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer shadow-xs"
@@ -609,20 +627,22 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
                 <LogIn className="w-4 h-4" />
                 <span>
                   {submitting
-                    ? 'Memverifikasi & Menyimpan...'
+                    ? gpsEnabled
+                      ? 'Memverifikasi & Menyimpan...'
+                      : 'Menyimpan...'
                     : mode === 'Hadir'
-                      ? `Catat Absen Masuk${isRawatInap ? ` (${activeSchedule.label})` : ''} (GPS)`
+                      ? `Catat Absen Masuk${isRawatInap ? ` (${activeSchedule.label})` : ''}${gpsEnabled ? ' (GPS)' : ''}`
                       : `Kirim Presensi ${mode}`}
                 </span>
               </button>
 
-              {mode === 'Hadir' && missingPustuCoords && (
+              {gpsEnabled && mode === 'Hadir' && missingPustuCoords && (
                 <p className="text-xs text-red-700 font-medium">
                   Koordinat GPS {targetLocationName} belum ditetapkan Admin. Hubungi Admin Kepegawaian untuk mengatur lokasi Pustu/Polindes desa Anda.
                 </p>
               )}
 
-              {mode === 'Hadir' && !missingPustuCoords && gps !== null && !withinRadius && (
+              {gpsEnabled && mode === 'Hadir' && !missingPustuCoords && gps !== null && !withinRadius && (
                 <p className="text-xs text-amber-700 font-medium">
                   Posisi GPS Anda saat ini berjarak {distanceM} m dari {targetLocationName} (batas {targetRadius} m). Muat ulang GPS atau pilih mode &quot;Tugas Luar&quot;.
                 </p>
@@ -654,17 +674,19 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
                 Geofence {targetLocationName}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={refreshGps}
-              disabled={gpsLoading}
-              className="h-9 px-3 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${gpsLoading ? 'animate-spin' : ''}`}
-              />
-              <span>{gpsLoading ? 'Mencari...' : 'Perbarui GPS'}</span>
-            </button>
+            {gpsEnabled && (
+              <button
+                type="button"
+                onClick={refreshGps}
+                disabled={gpsLoading}
+                className="h-9 px-3 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${gpsLoading ? 'animate-spin' : ''}`}
+                />
+                <span>{gpsLoading ? 'Mencari...' : 'Perbarui GPS'}</span>
+              </button>
+            )}
           </div>
 
           <div className="rounded-xl bg-slate-50 border border-slate-200 p-5 flex items-center justify-between gap-4">
@@ -722,30 +744,40 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
             </div>
 
             <div className="flex-1 min-w-0 space-y-1.5">
-              <p className="text-xs text-slate-500">Jarak ke Titik Pusat</p>
+              <p className="text-xs text-slate-500">
+                {gpsEnabled ? 'Jarak ke Titik Pusat' : 'Status Verifikasi GPS'}
+              </p>
               <p className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-slate-900">
-                {distanceM !== null ? `${distanceM} m` : '-- m'}
+                {!gpsEnabled
+                  ? 'Nonaktif'
+                  : distanceM !== null
+                    ? `${distanceM} m`
+                    : '-- m'}
               </p>
               <p
                 className={`text-xs font-semibold ${
-                  missingPustuCoords || gpsError
-                    ? 'text-red-700'
-                    : gps === null
-                      ? 'text-slate-500'
-                      : withinRadius
-                        ? 'text-emerald-700'
-                        : 'text-amber-700'
+                  !gpsEnabled
+                    ? 'text-slate-600'
+                    : missingPustuCoords || gpsError
+                      ? 'text-red-700'
+                      : gps === null
+                        ? 'text-slate-500'
+                        : withinRadius
+                          ? 'text-emerald-700'
+                          : 'text-amber-700'
                 }`}
               >
-                {missingPustuCoords
-                  ? 'Titik lokasi Pustu/Polindes belum diatur'
-                  : gpsError
-                    ? 'Sinyal GPS belum tersedia'
-                    : gps === null
-                      ? 'Mengambil posisi perangkat...'
-                      : withinRadius
-                        ? `Dalam Zona Absen (≤ ${targetRadius} m)`
-                        : `Di Luar Zona (> ${targetRadius} m)`}
+                {!gpsEnabled
+                  ? 'Sensor GPS sementara dinonaktifkan. Pegawai dapat absen tanpa batas jarak.'
+                  : missingPustuCoords
+                    ? 'Titik lokasi Pustu/Polindes belum diatur'
+                    : gpsError
+                      ? 'Sinyal GPS belum tersedia'
+                      : gps === null
+                        ? 'Mengambil posisi perangkat...'
+                        : withinRadius
+                          ? `Dalam Zona Absen (≤ ${targetRadius} m)`
+                          : `Di Luar Zona (> ${targetRadius} m)`}
               </p>
             </div>
           </div>
@@ -790,7 +822,9 @@ export const DailyAttendanceView: React.FC<DailyAttendanceViewProps> = ({
               Riwayat Absensi Harian Anda (14 Hari Terakhir)
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Tercatat otomatis oleh server dengan verifikasi jarak GPS.
+              {gpsEnabled
+                ? 'Tercatat otomatis oleh server dengan verifikasi jarak GPS.'
+                : 'Tercatat otomatis oleh server (verifikasi GPS sementara nonaktif).'}
             </p>
           </div>
         </div>

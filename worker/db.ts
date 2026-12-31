@@ -24,6 +24,7 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   lat: '-8.2108',
   lng: '111.1247',
   radius_meters: '150',
+  gps_verification_enabled: '0',
   checkin_start: '06:30',
   checkin_deadline: '07:30',
   checkout_start: '14:00',
@@ -396,6 +397,8 @@ export async function getSettings(db: D1Database): Promise<PuskesmasSettings> {
     lat: Number(map.lat),
     lng: Number(map.lng),
     radius_meters: Number(map.radius_meters),
+    gps_verification_enabled:
+      map.gps_verification_enabled === '1' || map.gps_verification_enabled === 'true',
     checkin_start: map.checkin_start,
     checkin_deadline: map.checkin_deadline,
     checkout_start: map.checkout_start,
@@ -447,6 +450,13 @@ export async function updateSettings(
       db
         .prepare(upsertSql)
         .bind('radius_meters', String(Math.max(25, Math.min(10000, Math.round(patch.radius_meters)))))
+    );
+  }
+  if (patch.gps_verification_enabled !== undefined) {
+    stmts.push(
+      db
+        .prepare(upsertSql)
+        .bind('gps_verification_enabled', patch.gps_verification_enabled ? '1' : '0')
     );
   }
   if (patch.checkin_start !== undefined) {

@@ -67,6 +67,7 @@ export interface PuskesmasSettings {
   lat: number;
   lng: number;
   radius_meters: number;
+  gps_verification_enabled: boolean;
   checkin_start: string;
   checkin_deadline: string;
   checkout_start: string;
@@ -247,6 +248,7 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   lat: '-8.2108',
   lng: '111.1247',
   radius_meters: '150',
+  gps_verification_enabled: '0',
   checkin_start: '06:30',
   checkin_deadline: '07:30',
   checkout_start: '14:00',
@@ -326,6 +328,8 @@ export function getSettings(): PuskesmasSettings {
     lat: Number(map.lat),
     lng: Number(map.lng),
     radius_meters: Number(map.radius_meters),
+    gps_verification_enabled:
+      map.gps_verification_enabled === '1' || map.gps_verification_enabled === 'true',
     checkin_start: map.checkin_start,
     checkin_deadline: map.checkin_deadline,
     checkout_start: map.checkout_start,
@@ -365,6 +369,9 @@ export function updateSettings(patch: Partial<PuskesmasSettings>): PuskesmasSett
     }
     if (patch.radius_meters !== undefined && Number.isFinite(patch.radius_meters)) {
       upsert.run('radius_meters', String(Math.max(25, Math.min(10000, Math.round(patch.radius_meters)))));
+    }
+    if (patch.gps_verification_enabled !== undefined) {
+      upsert.run('gps_verification_enabled', patch.gps_verification_enabled ? '1' : '0');
     }
     if (patch.checkin_start !== undefined) {
       upsert.run('checkin_start', String(patch.checkin_start));

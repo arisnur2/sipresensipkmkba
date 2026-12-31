@@ -226,6 +226,7 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
         lat: settings.lat,
         lng: settings.lng,
         radius_meters: settings.radius_meters,
+        gps_verification_enabled: settings.gps_verification_enabled,
         checkin_start: settings.checkin_start,
         checkin_deadline: settings.checkin_deadline,
         checkout_start: settings.checkout_start,
@@ -383,13 +384,25 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
         );
       }
 
-      if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) {
+      const hasCoords =
+        lat !== null &&
+        lat !== undefined &&
+        lat !== '' &&
+        lng !== null &&
+        lng !== undefined &&
+        lng !== '' &&
+        Number.isFinite(numLat) &&
+        Number.isFinite(numLng);
+
+      if (settings.gps_verification_enabled && !hasCoords) {
         return json({ error: 'Koordinat GPS wajib aktif untuk Absen Masuk.' }, 400);
       }
 
       let finalStatus: DailyStatus = shiftRes.isLate ? 'Terlambat' : 'Tepat Waktu';
-      let distanceM: number;
-      let targetLocationName: string;
+      let distanceM: number | null = null;
+      let targetLocationName: string = gpsTarget.ok
+        ? gpsTarget.locationName
+        : user.lokasi_tugas || settings.puskesmas_name;
 
       if (mode === 'Tugas Luar') {
         if (!cleanNote || cleanNote.length < 5) {
@@ -398,9 +411,11 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
         finalStatus = 'Tugas Luar';
         const refLat = gpsTarget.ok ? gpsTarget.lat : settings.lat;
         const refLng = gpsTarget.ok ? gpsTarget.lng : settings.lng;
-        distanceM = haversineDistanceMeters(numLat, numLng, refLat, refLng);
+        if (hasCoords) {
+          distanceM = haversineDistanceMeters(numLat, numLng, refLat, refLng);
+        }
         targetLocationName = gpsTarget.ok ? gpsTarget.locationName : settings.puskesmas_name;
-      } else {
+      } else if (settings.gps_verification_enabled) {
         if (!gpsTarget.ok) {
           return json({ error: gpsTarget.error }, 400);
         }
@@ -414,6 +429,8 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
             400
           );
         }
+      } else if (hasCoords && gpsTarget.ok) {
+        distanceM = haversineDistanceMeters(numLat, numLng, gpsTarget.lat, gpsTarget.lng);
       }
 
       await env.DB.prepare(
@@ -426,10 +443,10 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
           now.dateStr,
           shiftRes.shiftType,
           now.timeStr,
-          numLat,
-          numLng,
+          hasCoords ? numLat : null,
+          hasCoords ? numLng : null,
           distanceM,
-          numAcc,
+          hasCoords ? numAcc : null,
           finalStatus,
           cleanNote,
           `${now.dateStr} ${now.timeStr}`
@@ -489,22 +506,42 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
           409
         );
       }
-      if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) {
+      const hasCoords =
+        lat !== null &&
+        lat !== undefined &&
+        lat !== '' &&
+        lng !== null &&
+        lng !== undefined &&
+        lng !== '' &&
+        Number.isFinite(numLat) &&
+        Number.isFinite(numLng);
+
+      if (settings.gps_verification_enabled && !hasCoords) {
         return json({ error: 'Koordinat GPS wajib aktif untuk Absen Pulang.' }, 400);
       }
 
       const gpsTarget = resolveEmployeeGpsTarget(user, settings);
-      if (!gpsTarget.ok && existing.check_in_status !== 'Tugas Luar') {
+      if (
+        settings.gps_verification_enabled &&
+        !gpsTarget.ok &&
+        existing.check_in_status !== 'Tugas Luar'
+      ) {
         return json({ error: gpsTarget.error }, 400);
       }
       const refLat = gpsTarget.ok ? gpsTarget.lat : settings.lat;
       const refLng = gpsTarget.ok ? gpsTarget.lng : settings.lng;
       const refRadius = gpsTarget.ok ? gpsTarget.radius : settings.radius_meters;
-      const targetLocationName = gpsTarget.ok ? gpsTarget.locationName : settings.puskesmas_name;
-      const distanceM = haversineDistanceMeters(numLat, numLng, refLat, refLng);
+      const targetLocationName = gpsTarget.ok
+        ? gpsTarget.locationName
+        : user.lokasi_tugas || settings.puskesmas_name;
+      const distanceM = hasCoords
+        ? haversineDistanceMeters(numLat, numLng, refLat, refLng)
+        : null;
 
       if (
+        settings.gps_verification_enabled &&
         existing.check_in_status !== 'Tugas Luar' &&
+        distanceM !== null &&
         distanceM > refRadius &&
         !cleanNote
       ) {
@@ -521,7 +558,14 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
          SET check_out_time = ?, check_out_lat = ?, check_out_lng = ?, check_out_distance_m = ?, check_out_note = ?
          WHERE id = ?`
       )
-        .bind(now.timeStr, numLat, numLng, distanceM, cleanNote, existing.id)
+        .bind(
+          now.timeStr,
+          hasCoords ? numLat : null,
+          hasCoords ? numLng : null,
+          distanceM,
+          cleanNote,
+          existing.id
+        )
         .run();
 
       return json({
@@ -539,7 +583,9 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
               : existing.shift_type === 'malam'
                 ? 'Shift Malam'
                 : 'Reguler',
-        action_label: 'Absen Pulang Harian (GPS)',
+        action_label: settings.gps_verification_enabled
+          ? 'Absen Pulang Harian (GPS)'
+          : 'Absen Pulang Harian',
         status: 'Pulang Tercatat',
         timestamp_wib: `${now.dateStr} ${now.timeStr} WIB`,
         distance_m: distanceM,
@@ -579,7 +625,11 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
           ? haversineDistanceMeters(numLat, numLng, targetLat, targetLng)
           : null;
 
-      if (schedule.require_gps === 1 && cleanStatus === 'Hadir') {
+      if (
+        settings.gps_verification_enabled &&
+        schedule.require_gps === 1 &&
+        cleanStatus === 'Hadir'
+      ) {
         if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) {
           return json({ error: 'Kegiatan ini memerlukan lokasi GPS aktif.' }, 400);
         }
@@ -1140,17 +1190,27 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
       return json({ record: created }, 201);
     }
 
-    const numLat = Number(lat);
-    const numLng = Number(lng);
-    const numAcc = accuracy !== undefined && accuracy !== null ? Number(accuracy) : null;
+    const hasCoords =
+      lat !== null &&
+      lat !== undefined &&
+      lat !== '' &&
+      lng !== null &&
+      lng !== undefined &&
+      lng !== '' &&
+      Number.isFinite(Number(lat)) &&
+      Number.isFinite(Number(lng));
+    const numLat = hasCoords ? Number(lat) : NaN;
+    const numLng = hasCoords ? Number(lng) : NaN;
+    const numAcc =
+      hasCoords && accuracy !== undefined && accuracy !== null ? Number(accuracy) : null;
 
-    if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) {
+    if (settings.gps_verification_enabled && !hasCoords) {
       return json({ error: 'Koordinat GPS wajib aktif untuk absensi masuk harian.' }, 400);
     }
 
     const gpsTarget = resolveEmployeeGpsTarget(currentUser, settings);
     let finalStatus: DailyStatus = shiftRes.isLate ? 'Terlambat' : 'Tepat Waktu';
-    let distanceM: number;
+    let distanceM: number | null = null;
 
     if (mode === 'Tugas Luar') {
       if (!cleanNote || cleanNote.length < 5) {
@@ -1165,8 +1225,10 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
       finalStatus = 'Tugas Luar';
       const refLat = gpsTarget.ok ? gpsTarget.lat : settings.lat;
       const refLng = gpsTarget.ok ? gpsTarget.lng : settings.lng;
-      distanceM = haversineDistanceMeters(numLat, numLng, refLat, refLng);
-    } else {
+      if (hasCoords) {
+        distanceM = haversineDistanceMeters(numLat, numLng, refLat, refLng);
+      }
+    } else if (settings.gps_verification_enabled) {
       if (!gpsTarget.ok) {
         return json({ error: gpsTarget.error }, 400);
       }
@@ -1181,6 +1243,8 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
           400
         );
       }
+    } else if (hasCoords && gpsTarget.ok) {
+      distanceM = haversineDistanceMeters(numLat, numLng, gpsTarget.lat, gpsTarget.lng);
     }
 
     const info = await env.DB.prepare(
@@ -1193,8 +1257,8 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
         now.dateStr,
         shiftRes.shiftType,
         now.timeStr,
-        numLat,
-        numLng,
+        hasCoords ? numLat : null,
+        hasCoords ? numLng : null,
         distanceM,
         numAcc,
         finalStatus,
@@ -1247,24 +1311,43 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
       return json({ error: 'Anda sudah melakukan Absen Pulang hari ini.' }, 409);
     }
 
-    const numLat = Number(lat);
-    const numLng = Number(lng);
-    if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) {
+    const hasCoords =
+      lat !== null &&
+      lat !== undefined &&
+      lat !== '' &&
+      lng !== null &&
+      lng !== undefined &&
+      lng !== '' &&
+      Number.isFinite(Number(lat)) &&
+      Number.isFinite(Number(lng));
+    const numLat = hasCoords ? Number(lat) : NaN;
+    const numLng = hasCoords ? Number(lng) : NaN;
+    if (settings.gps_verification_enabled && !hasCoords) {
       return json({ error: 'Koordinat GPS wajib aktif untuk Absen Pulang.' }, 400);
     }
 
     const gpsTarget = resolveEmployeeGpsTarget(currentUser, settings);
-    if (!gpsTarget.ok && existing.check_in_status !== 'Tugas Luar') {
+    if (
+      settings.gps_verification_enabled &&
+      !gpsTarget.ok &&
+      existing.check_in_status !== 'Tugas Luar'
+    ) {
       return json({ error: gpsTarget.error }, 400);
     }
     const refLat = gpsTarget.ok ? gpsTarget.lat : settings.lat;
     const refLng = gpsTarget.ok ? gpsTarget.lng : settings.lng;
     const refRadius = gpsTarget.ok ? gpsTarget.radius : settings.radius_meters;
-    const targetLocationName = gpsTarget.ok ? gpsTarget.locationName : settings.puskesmas_name;
-    const distanceM = haversineDistanceMeters(numLat, numLng, refLat, refLng);
+    const targetLocationName = gpsTarget.ok
+      ? gpsTarget.locationName
+      : currentUser.lokasi_tugas || settings.puskesmas_name;
+    const distanceM = hasCoords
+      ? haversineDistanceMeters(numLat, numLng, refLat, refLng)
+      : null;
 
     if (
+      settings.gps_verification_enabled &&
       existing.check_in_status !== 'Tugas Luar' &&
+      distanceM !== null &&
       distanceM > refRadius &&
       !cleanNote
     ) {
@@ -1282,7 +1365,14 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
        SET check_out_time = ?, check_out_lat = ?, check_out_lng = ?, check_out_distance_m = ?, check_out_note = ?
        WHERE id = ?`
     )
-      .bind(now.timeStr, numLat, numLng, distanceM, cleanNote, existing.id)
+      .bind(
+        now.timeStr,
+        hasCoords ? numLat : null,
+        hasCoords ? numLng : null,
+        distanceM,
+        cleanNote,
+        existing.id
+      )
       .run();
 
     const updated = await env.DB.prepare('SELECT * FROM daily_attendance WHERE id = ?')
@@ -1534,7 +1624,11 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
       distanceM = haversineDistanceMeters(numLat, numLng, targetLat, targetLng);
     }
 
-    if (schedule.require_gps === 1 && cleanStatus === 'Hadir') {
+    if (
+      settings.gps_verification_enabled &&
+      schedule.require_gps === 1 &&
+      cleanStatus === 'Hadir'
+    ) {
       if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) {
         return json({ error: 'Kegiatan ini memerlukan verifikasi lokasi GPS aktif.' }, 400);
       }

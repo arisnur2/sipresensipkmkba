@@ -75,6 +75,7 @@ interface PublicOptionsResponse {
     lat: number;
     lng: number;
     radius_meters: number;
+    gps_verification_enabled?: boolean;
     checkin_start: string;
     checkin_deadline: string;
     checkout_start: string;
@@ -296,14 +297,21 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }
   }, []);
 
+  const gpsEnabled = pubData?.settings.gps_verification_enabled === true;
+
   useEffect(() => {
     if (!needsSetup) {
       loadPublicOptions();
-      refreshGps();
       const poll = setInterval(loadPublicOptions, 60000);
       return () => clearInterval(poll);
     }
-  }, [needsSetup, loadPublicOptions, refreshGps]);
+  }, [needsSetup, loadPublicOptions]);
+
+  useEffect(() => {
+    if (!needsSetup && gpsEnabled) {
+      refreshGps();
+    }
+  }, [needsSetup, gpsEnabled, refreshGps]);
 
   const distanceM =
     gps && pubData
@@ -349,7 +357,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         quickOption === 'tugas_luar' ||
         (quickOption === 'activity' && activityStatus === 'Hadir');
 
-      if (needsGps && !currentGps) {
+      if (gpsEnabled && needsGps && !currentGps) {
         currentGps = await getBrowserGps();
         setGps(currentGps);
       }
@@ -900,17 +908,19 @@ export const LoginView: React.FC<LoginViewProps> = ({
                               Pilih jenis absensi lalu masukkan User ID dan Password pegawai.
                             </p>
                           </div>
-                          <button
-                            type="button"
-                            onClick={refreshGps}
-                            disabled={gpsLoading}
-                            className="h-10 px-3 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                          >
-                            <RefreshCw
-                              className={`w-3.5 h-3.5 ${gpsLoading ? 'animate-spin' : ''}`}
-                            />
-                            <span>Perbarui GPS</span>
-                          </button>
+                          {gpsEnabled && (
+                            <button
+                              type="button"
+                              onClick={refreshGps}
+                              disabled={gpsLoading}
+                              className="h-10 px-3 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <RefreshCw
+                                className={`w-3.5 h-3.5 ${gpsLoading ? 'animate-spin' : ''}`}
+                              />
+                              <span>Perbarui GPS</span>
+                            </button>
+                          )}
                         </div>
 
                         {/* Live GPS Telemetry Bar */}
@@ -918,23 +928,32 @@ export const LoginView: React.FC<LoginViewProps> = ({
                           <span className="inline-flex items-center gap-2 text-slate-700 min-w-0">
                             <Compass className="w-4 h-4 text-emerald-700 shrink-0" />
                             <span className="truncate font-mono tabular-nums">
-                              {gpsError
-                                ? gpsError
-                                : gps
-                                  ? `Jarak ${distanceM ?? '--'} m dari Puskesmas (±${gps.accuracy}m)`
-                                  : 'Mendeteksi lokasi GPS perangkat...'}
+                              {!gpsEnabled
+                                ? 'Verifikasi lokasi GPS sementara nonaktif'
+                                : gpsError
+                                  ? gpsError
+                                  : gps
+                                    ? `Jarak ${distanceM ?? '--'} m dari Puskesmas (±${gps.accuracy}m)`
+                                    : 'Mendeteksi lokasi GPS perangkat...'}
                             </span>
                           </span>
-                          {gps && pubData && (
-                            <span
-                              className={`font-semibold whitespace-nowrap ${
-                                withinRadius ? 'text-emerald-700' : 'text-amber-700'
-                              }`}
-                            >
-                              {withinRadius
-                                ? 'Dalam Radius'
-                                : `Luar Radius (>${pubData.settings.radius_meters}m)`}
+                          {!gpsEnabled ? (
+                            <span className="font-semibold text-slate-500 whitespace-nowrap">
+                              Absensi tanpa batas jarak
                             </span>
+                          ) : (
+                            gps &&
+                            pubData && (
+                              <span
+                                className={`font-semibold whitespace-nowrap ${
+                                  withinRadius ? 'text-emerald-700' : 'text-amber-700'
+                                }`}
+                              >
+                                {withinRadius
+                                  ? 'Dalam Radius'
+                                  : `Luar Radius (>${pubData.settings.radius_meters}m)`}
+                              </span>
+                            )
                           )}
                         </div>
 

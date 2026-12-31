@@ -44,6 +44,7 @@ export interface PuskesmasSettings {
   lat: number;
   lng: number;
   radius_meters: number;
+  gps_verification_enabled: boolean;
   checkin_start: string;
   checkin_deadline: string;
   checkout_start: string;

@@ -1400,6 +1400,77 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
     return json({ date: now.dateStr, rows: res.results });
   }
 
+  // Live Attendance Data by Date (defaults to today WIB; Admin sees all employees, Pegawai sees own records)
+  if (method === 'GET' && path === '/api/attendance/by-date') {
+    const now = getJakartaNow();
+    const rawDate = (url.searchParams.get('date') || '').trim();
+    const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : now.dateStr;
+    const isAdminView = currentUser.role === 'admin';
+
+    const [dailyRes, activityRes] = await Promise.all([
+      isAdminView
+        ? env.DB.prepare(
+            `SELECT u.id as user_id, u.nip_nik, u.name, u.jabatan, u.unit_poli, u.status_pegawai,
+                    u.jenis_karyawan, u.lokasi_tugas,
+                    d.shift_type, d.check_in_time, d.check_out_time, d.check_in_status,
+                    d.check_in_distance_m, d.check_in_note, d.check_out_note
+             FROM users u
+             LEFT JOIN daily_attendance d ON d.user_id = u.id AND d.attendance_date = ?
+             WHERE u.is_active = 1
+             ORDER BY CASE WHEN d.check_in_time IS NOT NULL THEN 0 ELSE 1 END ASC,
+                      d.check_in_time DESC,
+                      u.name COLLATE NOCASE ASC`
+          )
+            .bind(targetDate)
+            .all()
+        : env.DB.prepare(
+            `SELECT u.id as user_id, u.nip_nik, u.name, u.jabatan, u.unit_poli, u.status_pegawai,
+                    u.jenis_karyawan, u.lokasi_tugas,
+                    d.shift_type, d.check_in_time, d.check_out_time, d.check_in_status,
+                    d.check_in_distance_m, d.check_in_note, d.check_out_note
+             FROM users u
+             LEFT JOIN daily_attendance d ON d.user_id = u.id AND d.attendance_date = ?
+             WHERE u.id = ?`
+          )
+            .bind(targetDate, currentUser.id)
+            .all(),
+      isAdminView
+        ? env.DB.prepare(
+            `SELECT a.id, a.schedule_id, s.title as schedule_title, s.category, s.location_name,
+                    a.user_id, u.nip_nik, u.name, u.unit_poli,
+                    a.status, a.checked_in_at, a.distance_m, a.note
+             FROM activity_attendance a
+             JOIN schedules s ON s.id = a.schedule_id
+             JOIN users u ON u.id = a.user_id
+             WHERE s.event_date = ? OR a.checked_in_at LIKE ?
+             ORDER BY a.checked_in_at DESC, u.name COLLATE NOCASE ASC`
+          )
+            .bind(targetDate, `${targetDate}%`)
+            .all()
+        : env.DB.prepare(
+            `SELECT a.id, a.schedule_id, s.title as schedule_title, s.category, s.location_name,
+                    a.user_id, u.nip_nik, u.name, u.unit_poli,
+                    a.status, a.checked_in_at, a.distance_m, a.note
+             FROM activity_attendance a
+             JOIN schedules s ON s.id = a.schedule_id
+             JOIN users u ON u.id = a.user_id
+             WHERE a.user_id = ? AND (s.event_date = ? OR a.checked_in_at LIKE ?)
+             ORDER BY a.checked_in_at DESC`
+          )
+            .bind(currentUser.id, targetDate, `${targetDate}%`)
+            .all(),
+    ]);
+
+    return json({
+      date: targetDate,
+      today: now.dateStr,
+      serverTime: now.timeStr,
+      isAdminView,
+      dailyRows: dailyRes.results,
+      activityRows: activityRes.results,
+    });
+  }
+
   // Schedules & Activities
   if (method === 'GET' && path === '/api/schedules') {
     const uid = currentUser.id;
@@ -1685,8 +1756,10 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
   // Automatic Monthly Recap & Excel Export
   if (method === 'GET' && path === '/api/reports/monthly') {
     const now = getJakartaNow();
-    const year = Number(url.searchParams.get('year')) || now.year;
-    const month = Number(url.searchParams.get('month')) || now.month;
+    const rawDate = (url.searchParams.get('date') || '').trim();
+    const dateFilter = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : undefined;
+    const year = dateFilter ? Number(dateFilter.slice(0, 4)) : Number(url.searchParams.get('year')) || now.year;
+    const month = dateFilter ? Number(dateFilter.slice(5, 7)) : Number(url.searchParams.get('month')) || now.month;
     const scope = url.searchParams.get('scope') || 'auto';
 
     if (month < 1 || month > 12 || year < 2020 || year > 2100) {
@@ -1696,21 +1769,29 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
     const onlyUserId =
       currentUser.role !== 'admin' || scope === 'me' ? currentUser.id : undefined;
 
-    const recap = await computeMonthlyRecap(env.DB, year, month, onlyUserId);
+    const recap = await computeMonthlyRecap(env.DB, year, month, onlyUserId, dateFilter);
     return json(recap);
   }
 
   if (method === 'GET' && path === '/api/reports/export') {
     const now = getJakartaNow();
-    const year = Math.max(2020, Math.min(2100, Number(url.searchParams.get('year')) || now.year));
-    const month = Math.max(1, Math.min(12, Number(url.searchParams.get('month')) || now.month));
+    const rawDate = (url.searchParams.get('date') || '').trim();
+    const dateFilter = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : undefined;
+    const year = dateFilter
+      ? Math.max(2020, Math.min(2100, Number(dateFilter.slice(0, 4))))
+      : Math.max(2020, Math.min(2100, Number(url.searchParams.get('year')) || now.year));
+    const month = dateFilter
+      ? Math.max(1, Math.min(12, Number(dateFilter.slice(5, 7))))
+      : Math.max(1, Math.min(12, Number(url.searchParams.get('month')) || now.month));
     const scope = url.searchParams.get('scope') || 'auto';
 
     const onlyUserId =
       currentUser.role !== 'admin' || scope === 'me' ? currentUser.id : undefined;
 
-    const bytes = await generateMonthlyExcelBytes(env.DB, year, month, onlyUserId);
-    const filename = `Rekap_Absensi_Puskesmas_Kebonagung_${year}_${String(month).padStart(2, '0')}.xlsx`;
+    const bytes = await generateMonthlyExcelBytes(env.DB, year, month, onlyUserId, dateFilter);
+    const filename = dateFilter
+      ? `Rekap_Absensi_Puskesmas_Kebonagung_${dateFilter}.xlsx`
+      : `Rekap_Absensi_Puskesmas_Kebonagung_${year}_${String(month).padStart(2, '0')}.xlsx`;
 
     return new Response(bytes as BodyInit, {
       status: 200,

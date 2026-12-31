@@ -153,6 +153,7 @@ export interface EmployeeMonthlyRecap {
 export interface MonthlyRecapResponse {
   year: number;
   month: number;
+  selected_date?: string | null;
   working_days_elapsed: number;
   total_working_days_in_month: number;
   employees: EmployeeMonthlyRecap[];
@@ -196,6 +197,32 @@ export interface TodayMonitorRow {
   check_in_status: DailyStatus | null;
   check_in_distance_m: number | null;
   check_in_note: string | null;
+  check_out_note?: string | null;
+}
+
+export interface AttendanceActivityLogItem {
+  id: number;
+  schedule_id: number;
+  schedule_title: string;
+  category: ActivityCategory;
+  location_name: string;
+  user_id: number;
+  nip_nik: string;
+  name: string;
+  unit_poli: string;
+  status: 'Hadir' | 'Izin' | 'Tugas Luar';
+  checked_in_at: string;
+  distance_m: number | null;
+  note: string | null;
+}
+
+export interface AttendanceByDateResponse {
+  date: string;
+  today: string;
+  serverTime: string;
+  isAdminView: boolean;
+  dailyRows: TodayMonitorRow[];
+  activityRows: AttendanceActivityLogItem[];
 }
 
 export const EMPLOYEE_CATEGORY_LABELS: Record<EmployeeCategory, string> = {

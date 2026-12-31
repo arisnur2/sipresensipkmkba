@@ -43,14 +43,16 @@ export async function apiFetch<T>(
 export async function downloadExcelFile(
   year: number,
   month: number,
-  scope: 'auto' | 'me' = 'auto'
+  scope: 'auto' | 'me' = 'auto',
+  date?: string
 ): Promise<void> {
   const headers = new Headers();
   if (inMemoryToken) {
     headers.set('Authorization', `Bearer ${inMemoryToken}`);
   }
+  const dateParam = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? `&date=${date}` : '';
   const res = await fetch(
-    `/api/reports/export?year=${year}&month=${month}&scope=${scope}`,
+    `/api/reports/export?year=${year}&month=${month}&scope=${scope}${dateParam}`,
     { headers }
   );
   if (!res.ok) {
@@ -60,7 +62,9 @@ export async function downloadExcelFile(
   const objectUrl = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = objectUrl;
-  link.download = `Rekap_Absensi_Puskesmas_Kebonagung_${year}_${String(month).padStart(2, '0')}.xlsx`;
+  link.download = date
+    ? `Rekap_Absensi_Puskesmas_Kebonagung_${date}.xlsx`
+    : `Rekap_Absensi_Puskesmas_Kebonagung_${year}_${String(month).padStart(2, '0')}.xlsx`;
   document.body.appendChild(link);
   link.click();
   link.remove();

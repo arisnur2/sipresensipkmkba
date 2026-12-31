@@ -668,6 +668,7 @@ export interface EmployeeMonthlyRecap {
 export interface MonthlyRecapResponse {
   year: number;
   month: number;
+  selected_date?: string | null;
   working_days_elapsed: number;
   total_working_days_in_month: number;
   employees: EmployeeMonthlyRecap[];
@@ -709,11 +710,17 @@ const CATEGORY_LABELS: Record<ActivityCategory, string> = {
 export function computeMonthlyRecap(
   year: number,
   month: number,
-  onlyUserId?: number
+  onlyUserId?: number,
+  dateFilter?: string
 ): MonthlyRecapResponse {
   const settings = getSettings();
   const now = getJakartaNow();
   const monthPrefix = `${year}-${String(month).padStart(2, '0')}`;
+  const validDateFilter =
+    dateFilter && /^\d{4}-\d{2}-\d{2}$/.test(dateFilter) && dateFilter.startsWith(monthPrefix)
+      ? dateFilter
+      : null;
+  const datePattern = validDateFilter || `${monthPrefix}%`;
   const allDates = getMonthDates(year, month);
 
   const workdayDates = allDates.filter((d) => {
@@ -727,7 +734,7 @@ export function computeMonthlyRecap(
     return d <= now.dateStr;
   });
 
-  const workingDaysElapsed = elapsedWorkdayDates.length;
+  const workingDaysElapsed = validDateFilter ? 1 : elapsedWorkdayDates.length;
 
   const userQuery = onlyUserId
     ? db
@@ -744,10 +751,10 @@ export function computeMonthlyRecap(
           .prepare(
             'SELECT * FROM daily_attendance WHERE user_id = ? AND attendance_date LIKE ?'
           )
-          .all(onlyUserId, `${monthPrefix}%`)
+          .all(onlyUserId, datePattern)
       : db
           .prepare('SELECT * FROM daily_attendance WHERE attendance_date LIKE ?')
-          .all(`${monthPrefix}%`)
+          .all(datePattern)
   ) as DailyAttendanceRow[];
 
   const activityLogs = (
@@ -759,7 +766,7 @@ export function computeMonthlyRecap(
              JOIN schedules s ON s.id = aa.schedule_id
              WHERE aa.user_id = ? AND s.event_date LIKE ?`
           )
-          .all(onlyUserId, `${monthPrefix}%`)
+          .all(onlyUserId, datePattern)
       : db
           .prepare(
             `SELECT aa.*, s.event_date
@@ -767,12 +774,12 @@ export function computeMonthlyRecap(
              JOIN schedules s ON s.id = aa.schedule_id
              WHERE s.event_date LIKE ?`
           )
-          .all(`${monthPrefix}%`)
+          .all(datePattern)
   ) as Array<ActivityAttendanceRow & { event_date: string }>;
 
   const monthSchedules = db
     .prepare('SELECT * FROM schedules WHERE event_date LIKE ?')
-    .all(`${monthPrefix}%`) as ScheduleRow[];
+    .all(datePattern) as ScheduleRow[];
 
   const dailyByUser = new Map<number, DailyAttendanceRow[]>();
   for (const log of dailyLogs) {
@@ -928,6 +935,7 @@ export function computeMonthlyRecap(
   return {
     year,
     month,
+    selected_date: validDateFilter,
     working_days_elapsed: workingDaysElapsed,
     total_working_days_in_month: workdayDates.length,
     employees,

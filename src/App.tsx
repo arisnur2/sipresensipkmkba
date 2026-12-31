@@ -5,6 +5,7 @@ import {
   Bell,
   CalendarCheck,
   CalendarPlus,
+  ClipboardList,
   KeyRound,
   LogOut,
   MapPin,
@@ -14,6 +15,7 @@ import {
 import { apiFetch, setAuthToken } from './api';
 import { ActivityAttendanceView } from './components/ActivityAttendanceView';
 import { AdminConsoleView } from './components/AdminConsoleView';
+import { AttendanceDataView } from './components/AttendanceDataView';
 import { DailyAttendanceView } from './components/DailyAttendanceView';
 import { LoginView } from './components/LoginView';
 import { MonthlyRecapView } from './components/MonthlyRecapView';
@@ -29,7 +31,7 @@ import type {
   ServerClock,
 } from './types';
 
-type NavTab = 'daily' | 'activities' | 'reports' | 'admin_schedules' | 'admin';
+type NavTab = 'daily' | 'activities' | 'attendance_data' | 'reports' | 'admin_schedules' | 'admin';
 
 export default function App() {
   const [bootLoading, setBootLoading] = useState(true);
@@ -183,6 +185,12 @@ export default function App() {
       label: 'Apel, Rapat & Kegiatan',
       shortLabel: 'Kegiatan',
       icon: CalendarCheck,
+    },
+    {
+      id: 'attendance_data',
+      label: 'Data Absensi',
+      shortLabel: 'Data Absen',
+      icon: ClipboardList,
     },
     {
       id: 'reports',
@@ -415,11 +423,19 @@ export default function App() {
                   />
                 )}
 
+                {activeTab === 'attendance_data' && (
+                  <AttendanceDataView
+                    user={user}
+                    todayDate={serverNow?.dateStr || ''}
+                  />
+                )}
+
                 {activeTab === 'reports' && (
                   <MonthlyRecapView
                     user={user}
                     initialYear={serverNow?.year || 2026}
                     initialMonth={serverNow?.month || 12}
+                    todayDate={serverNow?.dateStr || ''}
                   />
                 )}
 
@@ -455,12 +471,12 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => setActiveTab(item.id)}
-              className={`flex flex-col items-center justify-center min-w-[60px] h-12 rounded-lg text-[11px] font-semibold cursor-pointer ${
+              className={`flex flex-col items-center justify-center flex-1 min-w-0 h-12 rounded-lg text-[10px] font-semibold cursor-pointer ${
                 active ? 'text-emerald-700' : 'text-slate-500'
               }`}
             >
-              <Icon className="w-4 h-4 mb-0.5" />
-              <span className="whitespace-nowrap">{item.shortLabel}</span>
+              <Icon className="w-4 h-4 mb-0.5 shrink-0" />
+              <span className="whitespace-nowrap truncate max-w-full">{item.shortLabel}</span>
             </button>
           );
         })}

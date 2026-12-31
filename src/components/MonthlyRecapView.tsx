@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { FileSpreadsheet, Search } from 'lucide-react';
-import { apiFetch, downloadExcelFile } from '../api';
+import { Calendar, FileSpreadsheet, Search, X } from 'lucide-react';
+import { apiFetch, downloadExcelFile, formatDateId } from '../api';
 import {
   EMPLOYEE_CATEGORY_LABELS,
   MONTH_NAMES_ID,
@@ -13,15 +13,18 @@ interface MonthlyRecapViewProps {
   user: SafeUser;
   initialYear: number;
   initialMonth: number;
+  todayDate?: string;
 }
 
 export const MonthlyRecapView: React.FC<MonthlyRecapViewProps> = ({
   user,
   initialYear,
   initialMonth,
+  todayDate,
 }) => {
   const [year, setYear] = useState(initialYear);
   const [month, setMonth] = useState(initialMonth);
+  const [selectedDate, setSelectedDate] = useState<string>('');
   const [search, setSearch] = useState('');
   const [scope, setScope] = useState<'auto' | 'me'>(
     user.role === 'admin' ? 'auto' : 'me'
@@ -35,28 +38,37 @@ export const MonthlyRecapView: React.FC<MonthlyRecapViewProps> = ({
     setLoading(true);
     setError(null);
     try {
+      const dateQuery = selectedDate ? `&date=${encodeURIComponent(selectedDate)}` : '';
       const data = await apiFetch<MonthlyRecapResponse>(
-        `/api/reports/monthly?year=${year}&month=${month}&scope=${scope}`
+        `/api/reports/monthly?year=${year}&month=${month}&scope=${scope}${dateQuery}`
       );
       setRecap(data);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Gagal memuat rekapitulasi bulanan.'
+        err instanceof Error ? err.message : 'Gagal memuat rekapitulasi absensi.'
       );
     } finally {
       setLoading(false);
     }
-  }, [year, month, scope]);
+  }, [year, month, scope, selectedDate]);
 
   useEffect(() => {
     loadRecap();
   }, [loadRecap]);
 
+  const handleDateChange = (nextDate: string) => {
+    setSelectedDate(nextDate);
+    if (nextDate && /^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
+      setYear(Number(nextDate.slice(0, 4)));
+      setMonth(Number(nextDate.slice(5, 7)));
+    }
+  };
+
   const handleExport = async () => {
     setExporting(true);
     setError(null);
     try {
-      await downloadExcelFile(year, month, scope);
+      await downloadExcelFile(year, month, scope, selectedDate || undefined);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal mengunduh Excel.');
     } finally {
@@ -123,7 +135,10 @@ export const MonthlyRecapView: React.FC<MonthlyRecapViewProps> = ({
           <select
             aria-label="Pilih Bulan"
             value={month}
-            onChange={(e) => setMonth(Number(e.target.value))}
+            onChange={(e) => {
+              setSelectedDate('');
+              setMonth(Number(e.target.value));
+            }}
             className="h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-600"
           >
             {MONTH_NAMES_ID.map((mName, idx) => (
@@ -136,7 +151,10 @@ export const MonthlyRecapView: React.FC<MonthlyRecapViewProps> = ({
           <select
             aria-label="Pilih Tahun"
             value={year}
-            onChange={(e) => setYear(Number(e.target.value))}
+            onChange={(e) => {
+              setSelectedDate('');
+              setYear(Number(e.target.value));
+            }}
             className="h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs font-mono tabular-nums font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-600"
           >
             {yearOptions.map((y) => (
@@ -145,6 +163,43 @@ export const MonthlyRecapView: React.FC<MonthlyRecapViewProps> = ({
               </option>
             ))}
           </select>
+
+          <div className="flex items-center gap-1.5">
+            <div className="relative">
+              <Calendar className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="date"
+                aria-label="Filter Tanggal Spesifik"
+                value={selectedDate}
+                onChange={(e) => handleDateChange(e.target.value)}
+                className="h-10 pl-8 pr-2.5 rounded-lg border border-slate-300 bg-white text-xs font-mono tabular-nums font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              />
+            </div>
+            {todayDate && (
+              <button
+                type="button"
+                onClick={() => handleDateChange(todayDate)}
+                className={`h-10 px-3 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+                  selectedDate === todayDate
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                Hari Ini
+              </button>
+            )}
+            {selectedDate && (
+              <button
+                type="button"
+                onClick={() => setSelectedDate('')}
+                title="Kembali ke rekap 1 bulan penuh"
+                className="h-10 px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>1 Bulan</span>
+              </button>
+            )}
+          </div>
 
           <button
             type="button"
@@ -157,6 +212,23 @@ export const MonthlyRecapView: React.FC<MonthlyRecapViewProps> = ({
           </button>
         </div>
       </div>
+
+      {selectedDate && (
+        <div className="px-4 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900">
+          <span>
+            Menampilkan rekap &amp; statistik khusus tanggal{' '}
+            <strong className="font-mono tabular-nums">{formatDateId(selectedDate)}</strong>{' '}
+            ({selectedDate}).
+          </span>
+          <button
+            type="button"
+            onClick={() => setSelectedDate('')}
+            className="font-semibold text-emerald-800 hover:underline cursor-pointer"
+          >
+            Tampilkan 1 bulan penuh
+          </button>
+        </div>
+      )}
 
       {error && (
         <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700">
@@ -178,7 +250,9 @@ export const MonthlyRecapView: React.FC<MonthlyRecapViewProps> = ({
                 {recap.totals.avg_attendance_pct}%
               </p>
               <p className="text-xs text-slate-500 font-mono tabular-nums">
-                {recap.working_days_elapsed}/{recap.total_working_days_in_month} hari kerja
+                {recap.selected_date
+                  ? `Khusus tanggal ${recap.selected_date}`
+                  : `${recap.working_days_elapsed}/${recap.total_working_days_in_month} hari kerja`}
               </p>
             </div>
             <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
@@ -214,7 +288,9 @@ export const MonthlyRecapView: React.FC<MonthlyRecapViewProps> = ({
             <div className="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  Tabel Rekapitulasi Bulanan ({MONTH_NAMES_ID[month - 1]} {year})
+                  {recap.selected_date
+                    ? `Tabel Rekapitulasi Tanggal ${formatDateId(recap.selected_date)}`
+                    : `Tabel Rekapitulasi Bulanan (${MONTH_NAMES_ID[month - 1]} ${year})`}
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Menampilkan {filteredEmployees.length} pegawai · Termasuk rekap kegiatan Puskesmas.

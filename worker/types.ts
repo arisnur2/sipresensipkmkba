@@ -198,6 +198,7 @@ export interface EmployeeMonthlyRecap {
 export interface MonthlyRecapResponse {
   year: number;
   month: number;
+  selected_date?: string | null;
   working_days_elapsed: number;
   total_working_days_in_month: number;
   employees: EmployeeMonthlyRecap[];

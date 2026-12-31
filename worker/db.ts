@@ -567,11 +567,17 @@ export async function computeMonthlyRecap(
   db: D1Database,
   year: number,
   month: number,
-  onlyUserId?: number
+  onlyUserId?: number,
+  dateFilter?: string
 ): Promise<MonthlyRecapResponse> {
   const settings = await getSettings(db);
   const now = getJakartaNow();
   const monthPrefix = `${year}-${String(month).padStart(2, '0')}`;
+  const validDateFilter =
+    dateFilter && /^\d{4}-\d{2}-\d{2}$/.test(dateFilter) && dateFilter.startsWith(monthPrefix)
+      ? dateFilter
+      : null;
+  const datePattern = validDateFilter || `${monthPrefix}%`;
   const allDates = getMonthDates(year, month);
 
   const workdayDates = allDates.filter((d) => {
@@ -585,7 +591,7 @@ export async function computeMonthlyRecap(
     return d <= now.dateStr;
   });
 
-  const workingDaysElapsed = elapsedWorkdayDates.length;
+  const workingDaysElapsed = validDateFilter ? 1 : elapsedWorkdayDates.length;
 
   const [usersRes, dailyRes, activityRes, schedulesRes] = await Promise.all([
     onlyUserId
@@ -601,11 +607,11 @@ export async function computeMonthlyRecap(
           .prepare(
             'SELECT * FROM daily_attendance WHERE user_id = ? AND attendance_date LIKE ?'
           )
-          .bind(onlyUserId, `${monthPrefix}%`)
+          .bind(onlyUserId, datePattern)
           .all<DailyAttendanceRow>()
       : db
           .prepare('SELECT * FROM daily_attendance WHERE attendance_date LIKE ?')
-          .bind(`${monthPrefix}%`)
+          .bind(datePattern)
           .all<DailyAttendanceRow>(),
     onlyUserId
       ? db
@@ -615,7 +621,7 @@ export async function computeMonthlyRecap(
              JOIN schedules s ON s.id = aa.schedule_id
              WHERE aa.user_id = ? AND s.event_date LIKE ?`
           )
-          .bind(onlyUserId, `${monthPrefix}%`)
+          .bind(onlyUserId, datePattern)
           .all<ActivityAttendanceRow & { event_date: string }>()
       : db
           .prepare(
@@ -624,11 +630,11 @@ export async function computeMonthlyRecap(
              JOIN schedules s ON s.id = aa.schedule_id
              WHERE s.event_date LIKE ?`
           )
-          .bind(`${monthPrefix}%`)
+          .bind(datePattern)
           .all<ActivityAttendanceRow & { event_date: string }>(),
     db
       .prepare('SELECT * FROM schedules WHERE event_date LIKE ?')
-      .bind(`${monthPrefix}%`)
+      .bind(datePattern)
       .all<ScheduleRow>(),
   ]);
 
@@ -791,6 +797,7 @@ export async function computeMonthlyRecap(
   return {
     year,
     month,
+    selected_date: validDateFilter,
     working_days_elapsed: workingDaysElapsed,
     total_working_days_in_month: workdayDates.length,
     employees,

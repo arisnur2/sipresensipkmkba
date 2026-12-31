@@ -1347,6 +1347,80 @@ async function startServer() {
     }
   );
 
+  // Live Attendance Data by Date (defaults to today WIB; Admin sees all employees, Pegawai sees own records)
+  app.get(
+    '/api/attendance/by-date',
+    requireAuth,
+    (req: AuthenticatedRequest, res: Response) => {
+      const now = getJakartaNow();
+      const rawDate = typeof req.query.date === 'string' ? req.query.date.trim() : '';
+      const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : now.dateStr;
+      const isAdminView = req.currentUser!.role === 'admin';
+
+      const dailyRows = isAdminView
+        ? db
+            .prepare(
+              `SELECT u.id as user_id, u.nip_nik, u.name, u.jabatan, u.unit_poli, u.status_pegawai,
+                      u.jenis_karyawan, u.lokasi_tugas,
+                      d.shift_type, d.check_in_time, d.check_out_time, d.check_in_status,
+                      d.check_in_distance_m, d.check_in_note, d.check_out_note
+               FROM users u
+               LEFT JOIN daily_attendance d ON d.user_id = u.id AND d.attendance_date = ?
+               WHERE u.is_active = 1
+               ORDER BY CASE WHEN d.check_in_time IS NOT NULL THEN 0 ELSE 1 END ASC,
+                        d.check_in_time DESC,
+                        u.name COLLATE NOCASE ASC`
+            )
+            .all(targetDate)
+        : db
+            .prepare(
+              `SELECT u.id as user_id, u.nip_nik, u.name, u.jabatan, u.unit_poli, u.status_pegawai,
+                      u.jenis_karyawan, u.lokasi_tugas,
+                      d.shift_type, d.check_in_time, d.check_out_time, d.check_in_status,
+                      d.check_in_distance_m, d.check_in_note, d.check_out_note
+               FROM users u
+               LEFT JOIN daily_attendance d ON d.user_id = u.id AND d.attendance_date = ?
+               WHERE u.id = ?`
+            )
+            .all(targetDate, req.currentUser!.id);
+
+      const activityRows = isAdminView
+        ? db
+            .prepare(
+              `SELECT a.id, a.schedule_id, s.title as schedule_title, s.category, s.location_name,
+                      a.user_id, u.nip_nik, u.name, u.unit_poli,
+                      a.status, a.checked_in_at, a.distance_m, a.note
+               FROM activity_attendance a
+               JOIN schedules s ON s.id = a.schedule_id
+               JOIN users u ON u.id = a.user_id
+               WHERE s.event_date = ? OR a.checked_in_at LIKE ?
+               ORDER BY a.checked_in_at DESC, u.name COLLATE NOCASE ASC`
+            )
+            .all(targetDate, `${targetDate}%`)
+        : db
+            .prepare(
+              `SELECT a.id, a.schedule_id, s.title as schedule_title, s.category, s.location_name,
+                      a.user_id, u.nip_nik, u.name, u.unit_poli,
+                      a.status, a.checked_in_at, a.distance_m, a.note
+               FROM activity_attendance a
+               JOIN schedules s ON s.id = a.schedule_id
+               JOIN users u ON u.id = a.user_id
+               WHERE a.user_id = ? AND (s.event_date = ? OR a.checked_in_at LIKE ?)
+               ORDER BY a.checked_in_at DESC`
+            )
+            .all(req.currentUser!.id, targetDate, `${targetDate}%`);
+
+      res.json({
+        date: targetDate,
+        today: now.dateStr,
+        serverTime: now.timeStr,
+        isAdminView,
+        dailyRows,
+        activityRows,
+      });
+    }
+  );
+
   // Schedules & Activities (Apel, Rapat, PHBN, Kerja Bhakti, Senam Pagi, Wisata)
   app.get('/api/schedules', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     const uid = req.currentUser!.id;
@@ -1650,8 +1724,10 @@ async function startServer() {
   // Automatic Monthly Recap & Statistics (admin gets all staff or filter; pegawai gets own recap)
   app.get('/api/reports/monthly', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     const now = getJakartaNow();
-    const year = Number(req.query.year) || now.year;
-    const month = Number(req.query.month) || now.month;
+    const rawDate = typeof req.query.date === 'string' ? req.query.date.trim() : '';
+    const dateFilter = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : undefined;
+    const year = dateFilter ? Number(dateFilter.slice(0, 4)) : Number(req.query.year) || now.year;
+    const month = dateFilter ? Number(dateFilter.slice(5, 7)) : Number(req.query.month) || now.month;
     const scope = typeof req.query.scope === 'string' ? req.query.scope : 'auto';
 
     if (month < 1 || month > 12 || year < 2020 || year > 2100) {
@@ -1664,15 +1740,17 @@ async function startServer() {
         ? req.currentUser!.id
         : undefined;
 
-    const recap = computeMonthlyRecap(year, month, onlyUserId);
+    const recap = computeMonthlyRecap(year, month, onlyUserId, dateFilter);
     res.json(recap);
   });
 
   // Excel (.xlsx) Export
   app.get('/api/reports/export', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const now = getJakartaNow();
-    const year = Number(req.query.year) || now.year;
-    const month = Number(req.query.month) || now.month;
+    const rawDate = typeof req.query.date === 'string' ? req.query.date.trim() : '';
+    const dateFilter = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : undefined;
+    const year = dateFilter ? Number(dateFilter.slice(0, 4)) : Number(req.query.year) || now.year;
+    const month = dateFilter ? Number(dateFilter.slice(5, 7)) : Number(req.query.month) || now.month;
     const scope = typeof req.query.scope === 'string' ? req.query.scope : 'auto';
 
     const onlyUserId =
@@ -1680,8 +1758,10 @@ async function startServer() {
         ? req.currentUser!.id
         : undefined;
 
-    const buf = await generateMonthlyExcelBuffer(year, month, onlyUserId);
-    const filename = `Rekap_Absensi_Puskesmas_Kebonagung_${year}_${String(month).padStart(2, '0')}.xlsx`;
+    const buf = await generateMonthlyExcelBuffer(year, month, onlyUserId, dateFilter);
+    const filename = dateFilter
+      ? `Rekap_Absensi_Puskesmas_Kebonagung_${dateFilter}.xlsx`
+      : `Rekap_Absensi_Puskesmas_Kebonagung_${year}_${String(month).padStart(2, '0')}.xlsx`;
 
     res.setHeader(
       'Content-Type',

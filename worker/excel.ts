@@ -289,12 +289,20 @@ export async function generateMonthlyExcelBytes(
   db: D1Database,
   year: number,
   month: number,
-  onlyUserId?: number
+  onlyUserId?: number,
+  dateFilter?: string
 ): Promise<Uint8Array> {
   const settings = await getSettings(db);
-  const recap = await computeMonthlyRecap(db, year, month, onlyUserId);
-  const monthLabel = `${MONTH_NAMES_ID[month - 1] || month} ${year}`;
   const monthPrefix = `${year}-${String(month).padStart(2, '0')}`;
+  const validDateFilter =
+    dateFilter && /^\d{4}-\d{2}-\d{2}$/.test(dateFilter) && dateFilter.startsWith(monthPrefix)
+      ? dateFilter
+      : undefined;
+  const datePattern = validDateFilter || `${monthPrefix}%`;
+  const recap = await computeMonthlyRecap(db, year, month, onlyUserId, validDateFilter);
+  const monthLabel = validDateFilter
+    ? validDateFilter
+    : `${MONTH_NAMES_ID[month - 1] || month} ${year}`;
 
   const [dailyRowsRes, actRowsRes] = await Promise.all([
     onlyUserId
@@ -306,7 +314,7 @@ export async function generateMonthlyExcelBytes(
              WHERE d.user_id = ? AND d.attendance_date LIKE ?
              ORDER BY d.attendance_date DESC, u.name ASC`
           )
-          .bind(onlyUserId, `${monthPrefix}%`)
+          .bind(onlyUserId, datePattern)
           .all<Record<string, unknown>>()
       : db
           .prepare(
@@ -316,7 +324,7 @@ export async function generateMonthlyExcelBytes(
              WHERE d.attendance_date LIKE ?
              ORDER BY d.attendance_date DESC, u.name ASC`
           )
-          .bind(`${monthPrefix}%`)
+          .bind(datePattern)
           .all<Record<string, unknown>>(),
     onlyUserId
       ? db
@@ -328,7 +336,7 @@ export async function generateMonthlyExcelBytes(
              WHERE a.user_id = ? AND s.event_date LIKE ?
              ORDER BY s.event_date DESC, a.checked_in_at DESC`
           )
-          .bind(onlyUserId, `${monthPrefix}%`)
+          .bind(onlyUserId, datePattern)
           .all<Record<string, unknown>>()
       : db
           .prepare(
@@ -339,7 +347,7 @@ export async function generateMonthlyExcelBytes(
              WHERE s.event_date LIKE ?
              ORDER BY s.event_date DESC, a.checked_in_at DESC`
           )
-          .bind(`${monthPrefix}%`)
+          .bind(datePattern)
           .all<Record<string, unknown>>(),
   ]);
 
@@ -392,7 +400,9 @@ export async function generateMonthlyExcelBytes(
       {
         cells: [
           {
-            value: `REKAPITULASI ABSENSI BULANAN PEGAWAI — PERIODE ${monthLabel.toUpperCase()}`,
+            value: validDateFilter
+              ? `REKAPITULASI ABSENSI HARIAN PEGAWAI — TANGGAL ${validDateFilter}`
+              : `REKAPITULASI ABSENSI BULANAN PEGAWAI — PERIODE ${monthLabel.toUpperCase()}`,
             style: 1,
           },
         ],

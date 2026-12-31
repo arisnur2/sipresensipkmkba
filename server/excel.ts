@@ -42,12 +42,20 @@ const SHIFT_NAMES: Record<string, string> = {
 export async function generateMonthlyExcelBuffer(
   year: number,
   month: number,
-  onlyUserId?: number
+  onlyUserId?: number,
+  dateFilter?: string
 ): Promise<Buffer> {
   const settings = getSettings();
-  const recap = computeMonthlyRecap(year, month, onlyUserId);
-  const monthLabel = `${MONTH_NAMES_ID[month - 1] || month} ${year}`;
   const monthPrefix = `${year}-${String(month).padStart(2, '0')}`;
+  const validDateFilter =
+    dateFilter && /^\d{4}-\d{2}-\d{2}$/.test(dateFilter) && dateFilter.startsWith(monthPrefix)
+      ? dateFilter
+      : undefined;
+  const datePattern = validDateFilter || `${monthPrefix}%`;
+  const recap = computeMonthlyRecap(year, month, onlyUserId, validDateFilter);
+  const monthLabel = validDateFilter
+    ? validDateFilter
+    : `${MONTH_NAMES_ID[month - 1] || month} ${year}`;
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = settings.puskesmas_name;
@@ -69,7 +77,9 @@ export async function generateMonthlyExcelBuffer(
   ws1.getCell('A2').alignment = { horizontal: 'center' };
 
   ws1.mergeCells('A3:V3');
-  ws1.getCell('A3').value = `REKAPITULASI ABSENSI BULANAN PEGAWAI — PERIODE ${monthLabel.toUpperCase()}`;
+  ws1.getCell('A3').value = validDateFilter
+    ? `REKAPITULASI ABSENSI HARIAN PEGAWAI — TANGGAL ${validDateFilter}`
+    : `REKAPITULASI ABSENSI BULANAN PEGAWAI — PERIODE ${monthLabel.toUpperCase()}`;
   ws1.getCell('A3').font = { bold: true, size: 11 };
   ws1.getCell('A3').alignment = { horizontal: 'center' };
 
@@ -208,7 +218,7 @@ export async function generateMonthlyExcelBuffer(
              WHERE d.user_id = ? AND d.attendance_date LIKE ?
              ORDER BY d.attendance_date DESC, u.name ASC`
           )
-          .all(onlyUserId, `${monthPrefix}%`)
+          .all(onlyUserId, datePattern)
       : db
           .prepare(
             `SELECT d.*, u.nip_nik, u.name, u.unit_poli
@@ -217,7 +227,7 @@ export async function generateMonthlyExcelBuffer(
              WHERE d.attendance_date LIKE ?
              ORDER BY d.attendance_date DESC, u.name ASC`
           )
-          .all(`${monthPrefix}%`)
+          .all(datePattern)
   ) as Array<Record<string, unknown>>;
 
   for (const r of dailyRows) {
@@ -281,7 +291,7 @@ export async function generateMonthlyExcelBuffer(
              WHERE a.user_id = ? AND s.event_date LIKE ?
              ORDER BY s.event_date DESC, a.checked_in_at DESC`
           )
-          .all(onlyUserId, `${monthPrefix}%`)
+          .all(onlyUserId, datePattern)
       : db
           .prepare(
             `SELECT a.*, s.event_date, s.title, u.nip_nik, u.name
@@ -291,7 +301,7 @@ export async function generateMonthlyExcelBuffer(
              WHERE s.event_date LIKE ?
              ORDER BY s.event_date DESC, a.checked_in_at DESC`
           )
-          .all(`${monthPrefix}%`)
+          .all(datePattern)
   ) as Array<Record<string, unknown>>;
 
   for (const r of actRows) {

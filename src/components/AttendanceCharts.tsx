@@ -76,7 +76,9 @@ export const AttendanceCharts: React.FC<AttendanceChartsProps> = ({ recap }) => 
       .sort((a, b) => b.avgPct - a.avgPct);
   }, [recap.employees]);
 
-  const monthTitle = `${MONTH_NAMES_ID[recap.month - 1]} ${recap.year}`;
+  const monthTitle = recap.selected_date
+    ? `${recap.selected_date} (${MONTH_NAMES_ID[recap.month - 1]} ${recap.year})`
+    : `${MONTH_NAMES_ID[recap.month - 1]} ${recap.year}`;
 
   return (
     <div className="space-y-6">
@@ -86,7 +88,7 @@ export const AttendanceCharts: React.FC<AttendanceChartsProps> = ({ recap }) => 
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-slate-900">
-                Grafik Tren Kehadiran Harian ({monthTitle})
+                Grafik Kehadiran ({monthTitle})
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 Arahkan kursor pada batang tanggal untuk melihat rincian status presensi.

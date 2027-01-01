@@ -9,6 +9,7 @@ import {
   FileText,
   HeartPulse,
   KeyRound,
+  MapPin,
   Pencil,
   Plus,
   Trash2,
@@ -32,6 +33,7 @@ import {
   type ActivityCategory,
   type EmployeeCategory,
   type PuskesmasSettings,
+  type PustuLocation,
   type SafeUser,
   type ScheduleItem,
   type TodayMonitorRow,
@@ -263,6 +265,20 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   const [settingsMsg, setSettingsMsg] = useState<string | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
 
+  // Pustu / Polindes GPS registry state
+  const [pustuLocations, setPustuLocations] = useState<PustuLocation[]>([]);
+  const [loadingPustu, setLoadingPustu] = useState(false);
+  const [editingPustuId, setEditingPustuId] = useState<number | null>(null);
+  const [pustuName, setPustuName] = useState('');
+  const [pustuLat, setPustuLat] = useState('');
+  const [pustuLng, setPustuLng] = useState('');
+  const [pustuRadius, setPustuRadius] = useState('150');
+  const [pustuSyncEmployees, setPustuSyncEmployees] = useState(true);
+  const [savingPustu, setSavingPustu] = useState(false);
+  const [pustuMsg, setPustuMsg] = useState<string | null>(null);
+  const [pustuError, setPustuError] = useState<string | null>(null);
+  const [confirmDeletePustuId, setConfirmDeletePustuId] = useState<number | null>(null);
+
   useEffect(() => {
     setFormSettings(settings);
   }, [settings]);
@@ -290,11 +306,132 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     setUsers(res.users);
   }, []);
 
+  const loadPustuLocations = useCallback(async () => {
+    setLoadingPustu(true);
+    try {
+      const res = await apiFetch<{ locations: PustuLocation[] }>('/api/pustu-locations');
+      setPustuLocations(res.locations);
+    } catch {
+      // Keep current list on transient failure
+    } finally {
+      setLoadingPustu(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (subTab === 'monitor') loadMonitor();
     else if (subTab === 'schedules') loadSchedules();
-    else if (subTab === 'users') loadUsers();
-  }, [subTab, loadMonitor, loadSchedules, loadUsers]);
+    else if (subTab === 'users') {
+      loadUsers();
+      loadPustuLocations();
+    } else if (subTab === 'settings') {
+      loadPustuLocations();
+    }
+  }, [subTab, loadMonitor, loadSchedules, loadUsers, loadPustuLocations]);
+
+  const resetPustuForm = () => {
+    setEditingPustuId(null);
+    setPustuName('');
+    setPustuLat('');
+    setPustuLng('');
+    setPustuRadius('150');
+    setPustuSyncEmployees(true);
+  };
+
+  const handleUseCurrentGpsForPustu = async () => {
+    setPustuError(null);
+    setPustuMsg(null);
+    try {
+      const pos = await getBrowserGps();
+      setPustuLat(pos.lat.toFixed(6));
+      setPustuLng(pos.lng.toFixed(6));
+      setPustuMsg(
+        `Koordinat GPS perangkat berhasil disalin (akurasi ±${Math.round(pos.accuracy)} m).`
+      );
+    } catch (err) {
+      setPustuError(
+        err instanceof Error ? err.message : 'Gagal mengambil koordinat GPS perangkat.'
+      );
+    }
+  };
+
+  const handleEditPustuLocation = (loc: PustuLocation) => {
+    setEditingPustuId(loc.id);
+    setPustuName(loc.name);
+    setPustuLat(String(loc.lat));
+    setPustuLng(String(loc.lng));
+    setPustuRadius(String(loc.radius_meters));
+    setPustuSyncEmployees(true);
+    setPustuMsg(null);
+    setPustuError(null);
+    setConfirmDeletePustuId(null);
+  };
+
+  const handleSavePustuLocation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingPustu(true);
+    setPustuMsg(null);
+    setPustuError(null);
+    try {
+      const payload = {
+        name: pustuName.trim(),
+        lat: Number(pustuLat),
+        lng: Number(pustuLng),
+        radius_meters: Math.max(25, Math.min(10000, Math.round(Number(pustuRadius) || 150))),
+        sync_employees: pustuSyncEmployees,
+      };
+      if (editingPustuId !== null) {
+        const res = await apiFetch<{ location: PustuLocation; synced_count: number }>(
+          `/api/pustu-locations/${editingPustuId}`,
+          { method: 'PUT', body: JSON.stringify(payload) }
+        );
+        setPustuMsg(
+          `Lokasi "${res.location.name}" berhasil diperbarui` +
+            (res.synced_count > 0
+              ? ` dan disinkronkan ke ${res.synced_count} pegawai.`
+              : '.')
+        );
+      } else {
+        const res = await apiFetch<{ location: PustuLocation; synced_count: number }>(
+          '/api/pustu-locations',
+          { method: 'POST', body: JSON.stringify(payload) }
+        );
+        setPustuMsg(
+          `Lokasi "${res.location.name}" berhasil ditambahkan` +
+            (res.synced_count > 0
+              ? ` dan disinkronkan ke ${res.synced_count} pegawai.`
+              : '.')
+        );
+      }
+      resetPustuForm();
+      await loadPustuLocations();
+      if (pustuSyncEmployees) {
+        onDataChanged();
+      }
+    } catch (err) {
+      setPustuError(
+        err instanceof Error ? err.message : 'Gagal menyimpan lokasi Pustu / Polindes.'
+      );
+    } finally {
+      setSavingPustu(false);
+    }
+  };
+
+  const handleDeletePustuLocation = async (id: number) => {
+    setPustuMsg(null);
+    setPustuError(null);
+    try {
+      await apiFetch(`/api/pustu-locations/${id}`, { method: 'DELETE' });
+      if (editingPustuId === id) resetPustuForm();
+      setConfirmDeletePustuId(null);
+      setPustuMsg('Lokasi Pustu / Polindes berhasil dihapus dari daftar.');
+      await loadPustuLocations();
+    } catch (err) {
+      setPustuError(
+        err instanceof Error ? err.message : 'Gagal menghapus lokasi Pustu / Polindes.'
+      );
+    }
+  };
 
   const applyCategoryPreset = (cat: ActivityCategory) => {
     setSchedCat(cat);
@@ -2020,6 +2157,29 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                     <span>Salin GPS Sekarang</span>
                   </button>
                 </div>
+                {pustuLocations.length > 0 && (
+                  <select
+                    defaultValue=""
+                    onChange={(e) => {
+                      const picked = pustuLocations.find((l) => String(l.id) === e.target.value);
+                      if (picked) {
+                        setNewLokasiTugas(picked.name);
+                        setNewLokasiLat(String(picked.lat));
+                        setNewLokasiLng(String(picked.lng));
+                        setNewLokasiRadius(String(picked.radius_meters));
+                      }
+                      e.target.value = '';
+                    }}
+                    className="w-full h-9 px-2.5 rounded-lg border border-emerald-200 bg-emerald-50/60 text-xs font-medium text-emerald-900"
+                  >
+                    <option value="">-- Isi cepat dari Daftar GPS Pustu / Polindes --</option>
+                    {pustuLocations.map((loc) => (
+                      <option key={loc.id} value={loc.id}>
+                        {loc.name} ({loc.lat.toFixed(5)}, {loc.lng.toFixed(5)} · {loc.radius_meters}m)
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <input
                   type="text"
                   required
@@ -2350,7 +2510,33 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                 </div>
 
                 {editJenis === 'pustu_polindes' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="space-y-2.5">
+                    {pustuLocations.length > 0 && (
+                      <select
+                        defaultValue=""
+                        onChange={(e) => {
+                          const picked = pustuLocations.find(
+                            (l) => String(l.id) === e.target.value
+                          );
+                          if (picked) {
+                            setEditLokasiTugas(picked.name);
+                            setEditLokasiLat(String(picked.lat));
+                            setEditLokasiLng(String(picked.lng));
+                            setEditLokasiRadius(String(picked.radius_meters));
+                          }
+                          e.target.value = '';
+                        }}
+                        className="w-full h-9 px-2.5 rounded-lg border border-emerald-200 bg-emerald-50/60 text-xs font-medium text-emerald-900"
+                      >
+                        <option value="">-- Isi cepat dari Daftar GPS Pustu / Polindes --</option>
+                        {pustuLocations.map((loc) => (
+                          <option key={loc.id} value={loc.id}>
+                            {loc.name} ({loc.lat.toFixed(5)}, {loc.lng.toFixed(5)} · {loc.radius_meters}m)
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <div>
                       <label
                         htmlFor="edit-user-lat"
@@ -2402,6 +2588,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                         className="w-full h-9 px-2.5 rounded-lg border border-slate-300 text-xs font-mono tabular-nums bg-white"
                       />
                     </div>
+                  </div>
                   </div>
                 )}
 
@@ -2562,9 +2749,10 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
       )}
 
       {subTab === 'settings' && (
+        <div className="space-y-6 max-w-4xl">
         <form
           onSubmit={handleSaveSettings}
-          className="bg-white border border-slate-200 rounded-2xl p-6 max-w-3xl space-y-5"
+          className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5"
         >
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
             <div>
@@ -2900,6 +3088,241 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
             </button>
           </div>
         </form>
+
+        {/* Master Data GPS Pustu / Polindes Desa */}
+        <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0 mt-0.5">
+                <MapPin className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Data Titik Koordinat GPS Pustu / Polindes
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Kelola lokasi GPS dan radius absensi tiap Pustu/Polindes desa. Koordinat dapat disinkronkan otomatis ke pegawai yang bertugas di lokasi tersebut.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleUseCurrentGpsForPustu}
+              className="h-9 px-3.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Compass className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Gunakan GPS Saya Saat Ini</span>
+            </button>
+          </div>
+
+          <form
+            onSubmit={handleSavePustuLocation}
+            className="p-6 border-b border-slate-100 bg-slate-50/60 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-bold text-slate-800">
+                {editingPustuId !== null
+                  ? 'Ubah Lokasi GPS Pustu / Polindes'
+                  : 'Tambah Lokasi GPS Pustu / Polindes Baru'}
+              </p>
+              {editingPustuId !== null && (
+                <button
+                  type="button"
+                  onClick={resetPustuForm}
+                  className="text-xs font-semibold text-slate-500 hover:text-slate-900 cursor-pointer"
+                >
+                  Batal Ubah
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+              <div className="sm:col-span-5">
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Nama Pustu / Polindes
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={pustuName}
+                  onChange={(e) => setPustuName(e.target.value)}
+                  placeholder="Contoh: Pustu Desa Ketanggung"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Latitude
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  required
+                  value={pustuLat}
+                  onChange={(e) => setPustuLat(e.target.value)}
+                  placeholder="-8.2155"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm font-mono tabular-nums"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Longitude
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  required
+                  value={pustuLng}
+                  onChange={(e) => setPustuLng(e.target.value)}
+                  placeholder="111.1421"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm font-mono tabular-nums"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Radius (meter)
+                </label>
+                <input
+                  type="number"
+                  min={25}
+                  max={10000}
+                  required
+                  value={pustuRadius}
+                  onChange={(e) => setPustuRadius(e.target.value)}
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm font-mono tabular-nums"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={pustuSyncEmployees}
+                  onChange={(e) => setPustuSyncEmployees(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 accent-emerald-700"
+                />
+                <span>
+                  Sinkronkan koordinat ke pegawai Pustu/Polindes dengan nama lokasi yang sama
+                </span>
+              </label>
+
+              <button
+                type="submit"
+                disabled={savingPustu}
+                className="h-9 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>
+                  {savingPustu
+                    ? 'Menyimpan...'
+                    : editingPustuId !== null
+                      ? 'Perbarui Lokasi'
+                      : 'Simpan Lokasi'}
+                </span>
+              </button>
+            </div>
+
+            {pustuMsg && (
+              <p className="text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-3">
+                {pustuMsg}
+              </p>
+            )}
+            {pustuError && (
+              <p className="text-xs font-medium text-rose-800 bg-rose-50 border border-rose-200 rounded-lg p-3">
+                {pustuError}
+              </p>
+            )}
+          </form>
+
+          {loadingPustu && pustuLocations.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500">
+              Memuat daftar lokasi GPS Pustu / Polindes...
+            </div>
+          ) : pustuLocations.length === 0 ? (
+            <div className="p-8 text-center space-y-1">
+              <p className="text-sm font-semibold text-slate-800">
+                Belum ada titik GPS Pustu / Polindes tersimpan
+              </p>
+              <p className="text-xs text-slate-500">
+                Tambahkan nama Pustu atau Polindes desa beserta koordinat Latitude, Longitude, dan radius di formulir atas.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-semibold text-slate-600">
+                    <th className="py-3 px-4">Nama Pustu / Polindes</th>
+                    <th className="py-3 px-4">Koordinat GPS</th>
+                    <th className="py-3 px-4 text-right">Radius</th>
+                    <th className="py-3 px-4 text-right">Pegawai</th>
+                    <th className="py-3 px-4 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {pustuLocations.map((loc) => (
+                    <tr key={loc.id} className="hover:bg-emerald-50/35 transition-colors">
+                      <td className="py-2.5 px-4 font-semibold text-slate-900">
+                        {loc.name}
+                      </td>
+                      <td className="py-2.5 px-4 font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                        {loc.lat.toFixed(6)}, {loc.lng.toFixed(6)}
+                      </td>
+                      <td className="py-2.5 px-4 font-mono tabular-nums text-right text-slate-700 whitespace-nowrap">
+                        {loc.radius_meters} m
+                      </td>
+                      <td className="py-2.5 px-4 font-mono tabular-nums text-right text-slate-700 whitespace-nowrap">
+                        {loc.employee_count ?? 0} pegawai
+                      </td>
+                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleEditPustuLocation(loc)}
+                            className="h-7 px-2.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            <span>Ubah</span>
+                          </button>
+                          {confirmDeletePustuId === loc.id ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleDeletePustuLocation(loc.id)}
+                                className="h-7 px-2.5 rounded-md bg-rose-600 hover:bg-rose-700 text-[11px] font-semibold text-white cursor-pointer"
+                              >
+                                Hapus?
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeletePustuId(null)}
+                                className="h-7 px-2 rounded-md border border-slate-200 text-[11px] text-slate-600 hover:bg-slate-50 cursor-pointer"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeletePustuId(loc.id)}
+                              className="h-7 px-2 rounded-md border border-rose-200 bg-white hover:bg-rose-50 text-[11px] font-semibold text-rose-700 inline-flex items-center gap-1 cursor-pointer"
+                              title="Hapus lokasi"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Hapus</span>
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+        </div>
       )}
     </div>
   );

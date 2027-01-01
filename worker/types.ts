@@ -115,6 +115,16 @@ export interface PuskesmasSettings {
   workdays: number[];
 }
 
+export interface PustuLocation {
+  id: number;
+  name: string;
+  lat: number;
+  lng: number;
+  radius_meters: number;
+  employee_count?: number;
+  created_at: string;
+}
+
 export interface ScheduleRow {
   id: number;
   category: ActivityCategory;

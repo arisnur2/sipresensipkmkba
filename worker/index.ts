@@ -19,6 +19,10 @@ import {
   seedDemoData,
   toSafeUser,
   updateSettings,
+  listPustuLocations,
+  createPustuLocation,
+  updatePustuLocation,
+  deletePustuLocation,
 } from './db.ts';
 import {
   generateEmployeeTemplateBytes,
@@ -914,6 +918,104 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
     const body = await readJson(request);
     const updated = await updateSettings(env.DB, body);
     return json({ settings: updated });
+  }
+
+  if (method === 'GET' && path === '/api/pustu-locations') {
+    const locations = await listPustuLocations(env.DB);
+    return json({ locations });
+  }
+
+  if (method === 'POST' && path === '/api/pustu-locations') {
+    const adminErr = requireAdmin(currentUser);
+    if (adminErr) return adminErr;
+    const body = await readJson(request);
+    const { name, lat, lng, radius_meters, sync_employees } = body || {};
+    const cleanName = typeof name === 'string' ? name.trim().slice(0, 120) : '';
+    const numLat = Number(lat);
+    const numLng = Number(lng);
+    const numRadius = Math.max(25, Math.min(10000, Math.round(Number(radius_meters) || 150)));
+
+    if (cleanName.length < 2) {
+      return json({ error: 'Nama Pustu / Polindes wajib diisi (minimal 2 karakter).' }, 400);
+    }
+    if (lat === '' || lat === null || lat === undefined || !Number.isFinite(numLat) || numLat < -90 || numLat > 90) {
+      return json({ error: 'Latitude tidak valid (rentang -90 hingga 90).' }, 400);
+    }
+    if (lng === '' || lng === null || lng === undefined || !Number.isFinite(numLng) || numLng < -180 || numLng > 180) {
+      return json({ error: 'Longitude tidak valid (rentang -180 hingga 180).' }, 400);
+    }
+
+    try {
+      const result = await createPustuLocation(env.DB, {
+        name: cleanName,
+        lat: numLat,
+        lng: numLng,
+        radius_meters: numRadius,
+        sync_employees: sync_employees !== false,
+      });
+      return json(result, 201);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('UNIQUE')) {
+        return json({ error: 'Nama Pustu / Polindes sudah terdaftar.' }, 409);
+      }
+      return json({ error: 'Gagal menyimpan lokasi Pustu / Polindes.' }, 500);
+    }
+  }
+
+  const pustuLocMatch = path.match(/^\/api\/pustu-locations\/(\d+)$/);
+  if (pustuLocMatch) {
+    const id = Number(pustuLocMatch[1]);
+    if (method === 'PUT') {
+      const adminErr = requireAdmin(currentUser);
+      if (adminErr) return adminErr;
+      const body = await readJson(request);
+      const { name, lat, lng, radius_meters, sync_employees } = body || {};
+      const cleanName = typeof name === 'string' ? name.trim().slice(0, 120) : '';
+      const numLat = Number(lat);
+      const numLng = Number(lng);
+      const numRadius = Math.max(25, Math.min(10000, Math.round(Number(radius_meters) || 150)));
+
+      if (cleanName.length < 2) {
+        return json({ error: 'Nama Pustu / Polindes wajib diisi (minimal 2 karakter).' }, 400);
+      }
+      if (lat === '' || lat === null || lat === undefined || !Number.isFinite(numLat) || numLat < -90 || numLat > 90) {
+        return json({ error: 'Latitude tidak valid (rentang -90 hingga 90).' }, 400);
+      }
+      if (lng === '' || lng === null || lng === undefined || !Number.isFinite(numLng) || numLng < -180 || numLng > 180) {
+        return json({ error: 'Longitude tidak valid (rentang -180 hingga 180).' }, 400);
+      }
+
+      try {
+        const result = await updatePustuLocation(env.DB, id, {
+          name: cleanName,
+          lat: numLat,
+          lng: numLng,
+          radius_meters: numRadius,
+          sync_employees: sync_employees !== false,
+        });
+        if (!result) {
+          return json({ error: 'Data lokasi Pustu / Polindes tidak ditemukan.' }, 404);
+        }
+        return json(result);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('UNIQUE')) {
+          return json({ error: 'Nama Pustu / Polindes sudah digunakan oleh lokasi lain.' }, 409);
+        }
+        return json({ error: 'Gagal memperbarui lokasi Pustu / Polindes.' }, 500);
+      }
+    }
+
+    if (method === 'DELETE') {
+      const adminErr = requireAdmin(currentUser);
+      if (adminErr) return adminErr;
+      const deleted = await deletePustuLocation(env.DB, id);
+      if (!deleted) {
+        return json({ error: 'Data lokasi Pustu / Polindes tidak ditemukan.' }, 404);
+      }
+      return json({ ok: true });
+    }
   }
 
   if (method === 'GET' && path === '/api/reminders') {

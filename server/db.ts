@@ -225,6 +225,15 @@ db.exec(`
     note TEXT,
     UNIQUE(schedule_id, user_id)
   );
+
+  CREATE TABLE IF NOT EXISTS pustu_locations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT UNIQUE NOT NULL COLLATE NOCASE,
+    lat REAL NOT NULL,
+    lng REAL NOT NULL,
+    radius_meters INTEGER NOT NULL DEFAULT 150,
+    created_at TEXT NOT NULL
+  );
 `);
 
 function ensureColumn(table: string, column: string, definition: string): void {
@@ -240,6 +249,43 @@ ensureColumn('users', 'lokasi_lat', 'REAL');
 ensureColumn('users', 'lokasi_lng', 'REAL');
 ensureColumn('users', 'lokasi_radius_m', 'INTEGER');
 ensureColumn('daily_attendance', 'shift_type', "TEXT NOT NULL DEFAULT 'reguler'");
+
+// Auto-seed pustu_locations from existing pustu_polindes users who already have GPS coordinates
+try {
+  const existingPustuUsers = db
+    .prepare(
+      `SELECT TRIM(lokasi_tugas) AS name, lokasi_lat, lokasi_lng, lokasi_radius_m, created_at
+       FROM users
+       WHERE jenis_karyawan = 'pustu_polindes'
+         AND lokasi_lat IS NOT NULL
+         AND lokasi_lng IS NOT NULL
+         AND TRIM(lokasi_tugas) != ''`
+    )
+    .all() as Array<{
+      name: string;
+      lokasi_lat: number;
+      lokasi_lng: number;
+      lokasi_radius_m: number | null;
+      created_at: string;
+    }>;
+  const insertLoc = db.prepare(
+    `INSERT OR IGNORE INTO pustu_locations (name, lat, lng, radius_meters, created_at)
+     VALUES (?, ?, ?, ?, ?)`
+  );
+  for (const row of existingPustuUsers) {
+    if (Number.isFinite(row.lokasi_lat) && Number.isFinite(row.lokasi_lng)) {
+      insertLoc.run(
+        row.name,
+        row.lokasi_lat,
+        row.lokasi_lng,
+        Math.max(25, Math.min(10000, Math.round(row.lokasi_radius_m || 150))),
+        row.created_at || new Date().toISOString()
+      );
+    }
+  }
+} catch {
+  // Ignore auto-seed error on empty/initializing db
+}
 
 const DEFAULT_SETTINGS: Record<string, string> = {
   puskesmas_name: 'UPT Puskesmas Kebonagung',
@@ -320,6 +366,7 @@ export function getSettings(): PuskesmasSettings {
   }>;
   const map: Record<string, string> = { ...DEFAULT_SETTINGS };
   for (const r of rows) {
+    if (r.key === '__jwt_secret') continue;
     map[r.key] = r.value;
   }
   return {
@@ -442,10 +489,29 @@ export function constantTimeStringEquals(a: string, b: string): boolean {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
-const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
-    ? process.env.SESSION_SECRET.trim()
-    : crypto.randomBytes(32).toString('hex');
+function getOrCreateSessionSecret(): string {
+  const fromEnv = (process.env.SESSION_SECRET || '').trim();
+  if (fromEnv.length >= 16) {
+    return fromEnv;
+  }
+  const existing = db
+    .prepare('SELECT value FROM settings WHERE key = ?')
+    .get('__jwt_secret') as { value: string } | undefined;
+  if (existing && existing.value.length >= 32) {
+    return existing.value;
+  }
+  const generated = crypto.randomBytes(32).toString('hex');
+  db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').run(
+    '__jwt_secret',
+    generated
+  );
+  const finalRow = db
+    .prepare('SELECT value FROM settings WHERE key = ?')
+    .get('__jwt_secret') as { value: string } | undefined;
+  return finalRow?.value || generated;
+}
+
+const SESSION_SECRET = getOrCreateSessionSecret();
 
 export interface TokenPayload {
   uid: number;
@@ -1338,3 +1404,135 @@ export function seedDemoData(adminUserId: number): {
 
   return { seededUsers, seededSchedules };
 }
+
+export interface PustuLocationRow {
+  id: number;
+  name: string;
+  lat: number;
+  lng: number;
+  radius_meters: number;
+  employee_count?: number;
+  created_at: string;
+}
+
+export function listPustuLocations(): PustuLocationRow[] {
+  const rows = db
+    .prepare(
+      `SELECT p.id, p.name, p.lat, p.lng, p.radius_meters, p.created_at,
+              (SELECT COUNT(*) FROM users u
+               WHERE u.is_active = 1
+                 AND u.jenis_karyawan = 'pustu_polindes'
+                 AND LOWER(TRIM(u.lokasi_tugas)) = LOWER(TRIM(p.name))) AS employee_count
+       FROM pustu_locations p
+       ORDER BY p.name ASC`
+    )
+    .all() as PustuLocationRow[];
+  return rows;
+}
+
+export function createPustuLocation(input: {
+  name: string;
+  lat: number;
+  lng: number;
+  radius_meters: number;
+  sync_employees?: boolean;
+}): { location: PustuLocationRow; synced_count: number } {
+  const now = getJakartaNow();
+  const createdAt = `${now.dateStr} ${now.timeStr}`;
+  const info = db
+    .prepare(
+      `INSERT INTO pustu_locations (name, lat, lng, radius_meters, created_at)
+       VALUES (?, ?, ?, ?, ?)`
+    )
+    .run(input.name, input.lat, input.lng, input.radius_meters, createdAt);
+
+  let syncedCount = 0;
+  if (input.sync_employees !== false) {
+    const upd = db
+      .prepare(
+        `UPDATE users
+         SET lokasi_tugas = ?, lokasi_lat = ?, lokasi_lng = ?, lokasi_radius_m = ?
+         WHERE jenis_karyawan = 'pustu_polindes'
+           AND LOWER(TRIM(lokasi_tugas)) = LOWER(TRIM(?))`
+      )
+      .run(input.name, input.lat, input.lng, input.radius_meters, input.name);
+    syncedCount = upd.changes;
+  }
+
+  const location = db
+    .prepare(
+      `SELECT p.id, p.name, p.lat, p.lng, p.radius_meters, p.created_at,
+              (SELECT COUNT(*) FROM users u
+               WHERE u.is_active = 1
+                 AND u.jenis_karyawan = 'pustu_polindes'
+                 AND LOWER(TRIM(u.lokasi_tugas)) = LOWER(TRIM(p.name))) AS employee_count
+       FROM pustu_locations p
+       WHERE p.id = ?`
+    )
+    .get(Number(info.lastInsertRowid)) as PustuLocationRow;
+
+  return { location, synced_count: syncedCount };
+}
+
+export function updatePustuLocation(
+  id: number,
+  input: {
+    name: string;
+    lat: number;
+    lng: number;
+    radius_meters: number;
+    sync_employees?: boolean;
+  }
+): { location: PustuLocationRow; synced_count: number } | null {
+  const existing = db
+    .prepare('SELECT id, name, lat, lng, radius_meters, created_at FROM pustu_locations WHERE id = ?')
+    .get(id) as PustuLocationRow | undefined;
+  if (!existing) return null;
+
+  db.prepare(
+    `UPDATE pustu_locations
+     SET name = ?, lat = ?, lng = ?, radius_meters = ?
+     WHERE id = ?`
+  ).run(input.name, input.lat, input.lng, input.radius_meters, id);
+
+  let syncedCount = 0;
+  if (input.sync_employees !== false) {
+    const upd = db
+      .prepare(
+        `UPDATE users
+         SET lokasi_tugas = ?, lokasi_lat = ?, lokasi_lng = ?, lokasi_radius_m = ?
+         WHERE jenis_karyawan = 'pustu_polindes'
+           AND (LOWER(TRIM(lokasi_tugas)) = LOWER(TRIM(?))
+                OR LOWER(TRIM(lokasi_tugas)) = LOWER(TRIM(?)))`
+      )
+      .run(
+        input.name,
+        input.lat,
+        input.lng,
+        input.radius_meters,
+        existing.name,
+        input.name
+      );
+    syncedCount = upd.changes;
+  }
+
+  const location = db
+    .prepare(
+      `SELECT p.id, p.name, p.lat, p.lng, p.radius_meters, p.created_at,
+              (SELECT COUNT(*) FROM users u
+               WHERE u.is_active = 1
+                 AND u.jenis_karyawan = 'pustu_polindes'
+                 AND LOWER(TRIM(u.lokasi_tugas)) = LOWER(TRIM(p.name))) AS employee_count
+       FROM pustu_locations p
+       WHERE p.id = ?`
+    )
+    .get(id) as PustuLocationRow;
+
+  return { location, synced_count: syncedCount };
+}
+
+export function deletePustuLocation(id: number): boolean {
+  const info = db.prepare('DELETE FROM pustu_locations WHERE id = ?').run(id);
+  return info.changes > 0;
+}
+

@@ -131,6 +131,14 @@ export async function ensureSchema(db: D1Database): Promise<void> {
           note TEXT,
           UNIQUE(schedule_id, user_id)
         )`),
+        db.prepare(`CREATE TABLE IF NOT EXISTS pustu_locations (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT UNIQUE NOT NULL COLLATE NOCASE,
+          lat REAL NOT NULL,
+          lng REAL NOT NULL,
+          radius_meters INTEGER NOT NULL DEFAULT 150,
+          created_at TEXT NOT NULL
+        )`),
         db.prepare(`CREATE INDEX IF NOT EXISTS idx_users_role_active ON users(role, is_active)`),
         db.prepare(`CREATE INDEX IF NOT EXISTS idx_daily_date ON daily_attendance(attendance_date)`),
         db.prepare(`CREATE INDEX IF NOT EXISTS idx_daily_user_date ON daily_attendance(user_id, attendance_date)`),
@@ -182,6 +190,46 @@ export async function ensureSchema(db: D1Database): Promise<void> {
       }
       if (alterStmts.length > 0) {
         await db.batch(alterStmts);
+      }
+
+      // Auto-seed pustu_locations from existing pustu_polindes users with coordinates
+      const pustuUsersRes = await db
+        .prepare(
+          `SELECT TRIM(lokasi_tugas) AS name, lokasi_lat, lokasi_lng, lokasi_radius_m, created_at
+           FROM users
+           WHERE jenis_karyawan = 'pustu_polindes'
+             AND lokasi_lat IS NOT NULL
+             AND lokasi_lng IS NOT NULL
+             AND TRIM(lokasi_tugas) != ''`
+        )
+        .all<{
+          name: string;
+          lokasi_lat: number;
+          lokasi_lng: number;
+          lokasi_radius_m: number | null;
+          created_at: string;
+        }>();
+      const seedLocStmts: D1PreparedStatement[] = [];
+      for (const row of pustuUsersRes.results) {
+        if (Number.isFinite(row.lokasi_lat) && Number.isFinite(row.lokasi_lng)) {
+          seedLocStmts.push(
+            db
+              .prepare(
+                `INSERT OR IGNORE INTO pustu_locations (name, lat, lng, radius_meters, created_at)
+                 VALUES (?, ?, ?, ?, ?)`
+              )
+              .bind(
+                row.name,
+                row.lokasi_lat,
+                row.lokasi_lng,
+                Math.max(25, Math.min(10000, Math.round(row.lokasi_radius_m || 150))),
+                row.created_at || new Date().toISOString()
+              )
+          );
+        }
+      }
+      if (seedLocStmts.length > 0) {
+        await db.batch(seedLocStmts);
       }
     })().catch((err) => {
       schemaReadyPromise = null;
@@ -1214,3 +1262,148 @@ export async function seedDemoData(
 
   return { seededUsers: staffSamples.length, seededSchedules };
 }
+
+export interface PustuLocationRow {
+  id: number;
+  name: string;
+  lat: number;
+  lng: number;
+  radius_meters: number;
+  employee_count?: number;
+  created_at: string;
+}
+
+export async function listPustuLocations(db: D1Database): Promise<PustuLocationRow[]> {
+  const res = await db
+    .prepare(
+      `SELECT p.id, p.name, p.lat, p.lng, p.radius_meters, p.created_at,
+              (SELECT COUNT(*) FROM users u
+               WHERE u.is_active = 1
+                 AND u.jenis_karyawan = 'pustu_polindes'
+                 AND LOWER(TRIM(u.lokasi_tugas)) = LOWER(TRIM(p.name))) AS employee_count
+       FROM pustu_locations p
+       ORDER BY p.name ASC`
+    )
+    .all<PustuLocationRow>();
+  return res.results;
+}
+
+export async function createPustuLocation(
+  db: D1Database,
+  input: {
+    name: string;
+    lat: number;
+    lng: number;
+    radius_meters: number;
+    sync_employees?: boolean;
+  }
+): Promise<{ location: PustuLocationRow; synced_count: number }> {
+  const now = getJakartaNow();
+  const createdAt = `${now.dateStr} ${now.timeStr}`;
+  const info = await db
+    .prepare(
+      `INSERT INTO pustu_locations (name, lat, lng, radius_meters, created_at)
+       VALUES (?, ?, ?, ?, ?)`
+    )
+    .bind(input.name, input.lat, input.lng, input.radius_meters, createdAt)
+    .run();
+
+  let syncedCount = 0;
+  if (input.sync_employees !== false) {
+    const upd = await db
+      .prepare(
+        `UPDATE users
+         SET lokasi_tugas = ?, lokasi_lat = ?, lokasi_lng = ?, lokasi_radius_m = ?
+         WHERE jenis_karyawan = 'pustu_polindes'
+           AND LOWER(TRIM(lokasi_tugas)) = LOWER(TRIM(?))`
+      )
+      .bind(input.name, input.lat, input.lng, input.radius_meters, input.name)
+      .run();
+    syncedCount = Number(upd.meta?.changes ?? 0);
+  }
+
+  const location = await db
+    .prepare(
+      `SELECT p.id, p.name, p.lat, p.lng, p.radius_meters, p.created_at,
+              (SELECT COUNT(*) FROM users u
+               WHERE u.is_active = 1
+                 AND u.jenis_karyawan = 'pustu_polindes'
+                 AND LOWER(TRIM(u.lokasi_tugas)) = LOWER(TRIM(p.name))) AS employee_count
+       FROM pustu_locations p
+       WHERE p.id = ?`
+    )
+    .bind(Number(info.meta?.last_row_id))
+    .first<PustuLocationRow>();
+
+  return { location: location!, synced_count: syncedCount };
+}
+
+export async function updatePustuLocation(
+  db: D1Database,
+  id: number,
+  input: {
+    name: string;
+    lat: number;
+    lng: number;
+    radius_meters: number;
+    sync_employees?: boolean;
+  }
+): Promise<{ location: PustuLocationRow; synced_count: number } | null> {
+  const existing = await db
+    .prepare('SELECT id, name, lat, lng, radius_meters, created_at FROM pustu_locations WHERE id = ?')
+    .bind(id)
+    .first<PustuLocationRow>();
+  if (!existing) return null;
+
+  await db
+    .prepare(
+      `UPDATE pustu_locations
+       SET name = ?, lat = ?, lng = ?, radius_meters = ?
+       WHERE id = ?`
+    )
+    .bind(input.name, input.lat, input.lng, input.radius_meters, id)
+    .run();
+
+  let syncedCount = 0;
+  if (input.sync_employees !== false) {
+    const upd = await db
+      .prepare(
+        `UPDATE users
+         SET lokasi_tugas = ?, lokasi_lat = ?, lokasi_lng = ?, lokasi_radius_m = ?
+         WHERE jenis_karyawan = 'pustu_polindes'
+           AND (LOWER(TRIM(lokasi_tugas)) = LOWER(TRIM(?))
+                OR LOWER(TRIM(lokasi_tugas)) = LOWER(TRIM(?)))`
+      )
+      .bind(
+        input.name,
+        input.lat,
+        input.lng,
+        input.radius_meters,
+        existing.name,
+        input.name
+      )
+      .run();
+    syncedCount = Number(upd.meta?.changes ?? 0);
+  }
+
+  const location = await db
+    .prepare(
+      `SELECT p.id, p.name, p.lat, p.lng, p.radius_meters, p.created_at,
+              (SELECT COUNT(*) FROM users u
+               WHERE u.is_active = 1
+                 AND u.jenis_karyawan = 'pustu_polindes'
+                 AND LOWER(TRIM(u.lokasi_tugas)) = LOWER(TRIM(p.name))) AS employee_count
+       FROM pustu_locations p
+       WHERE p.id = ?`
+    )
+    .bind(id)
+    .first<PustuLocationRow>();
+
+  return { location: location!, synced_count: syncedCount };
+}
+
+export async function deletePustuLocation(db: D1Database, id: number): Promise<boolean> {
+  const info = await db.prepare('DELETE FROM pustu_locations WHERE id = ?').bind(id).run();
+  return Number(info.meta?.changes ?? 0) > 0;
+}
+

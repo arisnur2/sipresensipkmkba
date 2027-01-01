@@ -1,9 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BedDouble,
+  Briefcase,
   CalendarPlus,
   Compass,
   Download,
   FileSpreadsheet,
+  FileText,
+  HeartPulse,
   KeyRound,
   Pencil,
   Plus,
@@ -131,6 +135,16 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   const [monitorRows, setMonitorRows] = useState<TodayMonitorRow[]>([]);
   const [monitorDate, setMonitorDate] = useState(todayDate);
   const [loadingMonitor, setLoadingMonitor] = useState(false);
+  const [monitorFilter, setMonitorFilter] = useState<
+    | 'all'
+    | 'rawat_inap'
+    | 'tugas_luar'
+    | 'izin'
+    | 'sakit'
+    | 'on_time'
+    | 'late'
+    | 'absent'
+  >('all');
 
   // Schedules state
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
@@ -738,138 +752,571 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   };
 
   const presentCount = monitorRows.filter((r) => Boolean(r.check_in_time)).length;
+  const onTimeCount = monitorRows.filter((r) => r.check_in_status === 'Tepat Waktu').length;
+  const lateCount = monitorRows.filter((r) => r.check_in_status === 'Terlambat').length;
+  const tugasLuarRows = monitorRows.filter((r) => r.check_in_status === 'Tugas Luar');
+  const izinRows = monitorRows.filter((r) => r.check_in_status === 'Izin');
+  const sakitRows = monitorRows.filter((r) => r.check_in_status === 'Sakit');
+
+  const isRawatInapRow = (r: TodayMonitorRow) =>
+    r.jenis_karyawan === 'rawat_inap' ||
+    r.shift_type === 'pagi' ||
+    r.shift_type === 'sore' ||
+    r.shift_type === 'malam';
+
+  const shiftOrder: Record<string, number> = { pagi: 1, sore: 2, malam: 3, reguler: 4 };
+  const rawatInapAllRows = monitorRows.filter(isRawatInapRow);
+  const rawatInapPiketRows = rawatInapAllRows
+    .filter(
+      (r) =>
+        Boolean(r.check_in_time) &&
+        r.check_in_status !== 'Tugas Luar' &&
+        r.check_in_status !== 'Izin' &&
+        r.check_in_status !== 'Sakit'
+    )
+    .sort((a, b) => {
+      const sa = a.shift_type ? shiftOrder[a.shift_type] ?? 9 : 9;
+      const sb = b.shift_type ? shiftOrder[b.shift_type] ?? 9 : 9;
+      if (sa !== sb) return sa - sb;
+      return a.name.localeCompare(b.name, 'id');
+    });
+  const rawatInapShiftCounts = {
+    pagi: rawatInapPiketRows.filter((r) => r.shift_type === 'pagi').length,
+    sore: rawatInapPiketRows.filter((r) => r.shift_type === 'sore').length,
+    malam: rawatInapPiketRows.filter((r) => r.shift_type === 'malam').length,
+  };
+
+  const absentCount = Math.max(0, monitorRows.length - presentCount);
+  const attendancePct =
+    monitorRows.length > 0 ? Math.round((presentCount / monitorRows.length) * 100) : 0;
+
+  const filteredMonitorRows = monitorRows.filter((r) => {
+    switch (monitorFilter) {
+      case 'rawat_inap':
+        return isRawatInapRow(r);
+      case 'tugas_luar':
+        return r.check_in_status === 'Tugas Luar';
+      case 'izin':
+        return r.check_in_status === 'Izin';
+      case 'sakit':
+        return r.check_in_status === 'Sakit';
+      case 'on_time':
+        return r.check_in_status === 'Tepat Waktu';
+      case 'late':
+        return r.check_in_status === 'Terlambat';
+      case 'absent':
+        return !r.check_in_time;
+      default:
+        return true;
+    }
+  });
+
   const allCategories = Object.keys(CATEGORY_META) as ActivityCategory[];
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-bold text-slate-900">
-            {subTab === 'schedules'
-              ? 'Buat & Kelola Agenda Kegiatan Puskesmas'
-              : 'Panel Administrasi Kepegawaian Puskesmas'}
-          </h2>
-          <p className="text-sm text-slate-600 mt-1">
-            {subTab === 'schedules'
-              ? 'Buat agenda Apel, Rapat, PHBN, Kerja Bhakti, Senam Pagi, Wisata, maupun kegiatan lainnya lengkap dengan pengingat otomatis.'
-              : 'Pantau presensi harian, kelola jadwal kegiatan & pengingat, atur akun pegawai, serta kalibrasi titik GPS Puskesmas.'}
-          </p>
-        </div>
+      {/* Executive Architectural Hero Header */}
+      <div className="relative rounded-2xl overflow-hidden bg-[#0b261f] text-white border border-emerald-950/60">
+        <img
+          src="/src/assets/images/puskesmas_kebonagung_building_1797329422828.jpg"
+          alt="Gedung UPT Puskesmas Kebonagung"
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 w-full h-full object-cover opacity-30"
+        />
+        <div
+          className="absolute inset-0 bg-gradient-to-r from-[#09211b]/95 via-[#0b2d24]/88 to-[#0b2d24]/70"
+          aria-hidden="true"
+        />
 
-        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto">
-          {(
-            [
-              { id: 'monitor', label: 'Monitor Hari Ini' },
-              { id: 'schedules', label: 'Buat Agenda' },
-              { id: 'users', label: 'Data Pegawai' },
-              { id: 'settings', label: 'Lokasi GPS & Jam' },
-            ] as const
-          ).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setSubTab(t.id)}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-                subTab === t.id
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
+        <div className="relative p-6 sm:p-7 space-y-5">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+            <div className="space-y-1.5 max-w-2xl">
+              <p className="text-xs font-medium text-emerald-200/85">
+                {settings.puskesmas_name} · {formatDateId(monitorDate || todayDate)}
+              </p>
+              <h2 className="text-2xl sm:text-3xl font-bold text-white tracking-tight font-display [text-wrap:balance]">
+                {subTab === 'schedules'
+                  ? 'Kelola Agenda & Kegiatan Puskesmas'
+                  : 'Panel Administrasi Kepegawaian'}
+              </h2>
+              <p className="text-sm text-emerald-100/80 leading-relaxed">
+                {subTab === 'schedules'
+                  ? 'Jadwalkan Apel, Rapat, PHBN, Kerja Bhakti, Senam Pagi, Wisata, dan kegiatan lainnya lengkap dengan pengingat otomatis.'
+                  : 'Pantau presensi harian secara langsung, kelola akun pegawai dan import Excel, serta atur lokasi GPS dan jam kerja.'}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-1 p-1 bg-white/10 backdrop-blur-xs border border-white/15 rounded-xl overflow-x-auto shrink-0">
+              {(
+                [
+                  { id: 'monitor', label: 'Monitor Hari Ini' },
+                  { id: 'schedules', label: 'Buat Agenda' },
+                  { id: 'users', label: 'Data Pegawai' },
+                  { id: 'settings', label: 'GPS & Jam Kerja' },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setSubTab(t.id)}
+                  className={`px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    subTab === t.id
+                      ? 'bg-white text-[#0b261f]'
+                      : 'text-emerald-100/85 hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-white/15">
+            <div>
+              <p className="text-[11px] text-emerald-200/75">Total Pegawai Aktif</p>
+              <p className="text-2xl font-bold font-mono tabular-nums text-white mt-0.5">
+                {monitorRows.length}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] text-emerald-200/75">Sudah Absen Hari Ini</p>
+              <p className="text-2xl font-bold font-mono tabular-nums text-emerald-300 mt-0.5">
+                {presentCount}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] text-emerald-200/75">Belum Absen</p>
+              <p className="text-2xl font-bold font-mono tabular-nums text-amber-300 mt-0.5">
+                {absentCount}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] text-emerald-200/75">Capaian Kehadiran</p>
+              <div className="flex items-baseline gap-2 mt-0.5">
+                <p className="text-2xl font-bold font-mono tabular-nums text-white">
+                  {attendancePct}%
+                </p>
+              </div>
+              <div className="mt-1.5 h-1.5 rounded-full bg-white/15 overflow-hidden">
+                <div
+                  className="h-full bg-emerald-400 rounded-full transition-all duration-300"
+                  style={{ width: `${attendancePct}%` }}
+                />
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
       {subTab === 'monitor' && (
-        <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                Monitoring Presensi Hari Ini ({formatDateId(monitorDate)})
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
-                {presentCount} dari {monitorRows.length} pegawai aktif sudah tercatat hari ini
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={loadMonitor}
-              className="h-9 px-3.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
-            >
-              Segarkan Data
-            </button>
-          </div>
-          {loadingMonitor ? (
-            <div className="p-8 text-center text-sm text-slate-500">
-              Memuat monitoring presensi...
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="py-3 px-4">Nama Pegawai</th>
-                    <th className="py-3 px-4">Unit / Lokasi Tugas</th>
-                    <th className="py-3 px-4">Shift</th>
-                    <th className="py-3 px-4">Masuk</th>
-                    <th className="py-3 px-4">Pulang</th>
-                    <th className="py-3 px-4 text-right">Jarak GPS</th>
-                    <th className="py-3 px-4">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-xs">
-                  {monitorRows.map((row) => (
-                    <tr key={row.user_id} className="hover:bg-slate-50/80">
-                      <td className="py-2.5 px-4">
-                        <p className="font-semibold text-slate-900">{row.name}</p>
-                        <p className="font-mono tabular-nums text-slate-500">
-                          {row.nip_nik} · {row.jabatan}
+        <div className="space-y-5">
+          {/* Sorotan Khusus Hari Ini: Piket Rawat Inap, Tugas Luar, Izin, Sakit */}
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+            {/* Piket Rawat Inap */}
+            <div className="bg-white border border-slate-200 rounded-2xl flex flex-col overflow-hidden">
+              <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                    <BedDouble className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 truncate">
+                      Piket Rawat Inap
+                    </p>
+                    <p className="text-[11px] font-mono tabular-nums text-slate-500">
+                      P:{rawatInapShiftCounts.pagi} · S:{rawatInapShiftCounts.sore} · M:
+                      {rawatInapShiftCounts.malam}
+                    </p>
+                  </div>
+                </div>
+                <span className="text-xl font-bold font-mono tabular-nums text-emerald-700 shrink-0">
+                  {rawatInapPiketRows.length}
+                </span>
+              </div>
+              <div className="flex-1 max-h-56 overflow-y-auto divide-y divide-slate-100">
+                {loadingMonitor ? (
+                  <p className="p-4 text-xs text-slate-400">Memuat data...</p>
+                ) : rawatInapPiketRows.length === 0 ? (
+                  <p className="p-4 text-xs text-slate-500">
+                    Belum ada piket Rawat Inap tercatat hari ini.
+                  </p>
+                ) : (
+                  rawatInapPiketRows.map((row) => (
+                    <div key={row.user_id} className="px-4 py-2.5 flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-900 truncate">
+                          {row.name}
                         </p>
-                      </td>
-                      <td className="py-2.5 px-4">
-                        <p className="font-medium text-slate-800">{row.unit_poli}</p>
-                        <p className="text-[11px] text-slate-500">
-                          {EMPLOYEE_CATEGORY_LABELS[row.jenis_karyawan]} · {row.lokasi_tugas}
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {row.shift_type ? SHIFT_LABELS[row.shift_type] : 'Rawat Inap'}
+                          {row.check_out_time ? ' · Sudah Pulang' : ' · Sedang Bertugas'}
                         </p>
-                      </td>
-                      <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap">
-                        {row.shift_type ? SHIFT_LABELS[row.shift_type] : '-'}
-                      </td>
-                      <td className="py-2.5 px-4 font-mono tabular-nums text-slate-800">
+                      </div>
+                      <span className="text-[11px] font-mono tabular-nums font-semibold text-emerald-700 whitespace-nowrap shrink-0">
                         {row.check_in_time || '-'}
-                      </td>
-                      <td className="py-2.5 px-4 font-mono tabular-nums text-slate-800">
-                        {row.check_out_time || '-'}
-                      </td>
-                      <td className="py-2.5 px-4 font-mono tabular-nums text-right text-slate-700">
-                        {row.check_in_distance_m !== null
-                          ? `${row.check_in_distance_m} m`
-                          : '-'}
-                      </td>
-                      <td className="py-2.5 px-4 font-semibold">
-                        {row.check_in_status ? (
-                          <span
-                            className={
-                              row.check_in_status === 'Tepat Waktu'
-                                ? 'text-emerald-700'
-                                : row.check_in_status === 'Terlambat'
-                                  ? 'text-amber-700'
-                                  : 'text-sky-700'
-                            }
-                          >
-                            {row.check_in_status}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400 font-normal">Belum Absen</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+              <div className="px-4 py-2.5 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                  {rawatInapAllRows.length} terdaftar
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMonitorFilter('rawat_inap')}
+                  className="text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                >
+                  Lihat di tabel →
+                </button>
+              </div>
             </div>
-          )}
+
+            {/* Tugas Luar */}
+            <div className="bg-white border border-slate-200 rounded-2xl flex flex-col overflow-hidden">
+              <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-sky-50 text-sky-700 flex items-center justify-center shrink-0">
+                    <Briefcase className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 truncate">Tugas Luar</p>
+                    <p className="text-[11px] text-slate-500 truncate">Dinas luar gedung</p>
+                  </div>
+                </div>
+                <span className="text-xl font-bold font-mono tabular-nums text-sky-700 shrink-0">
+                  {tugasLuarRows.length}
+                </span>
+              </div>
+              <div className="flex-1 max-h-56 overflow-y-auto divide-y divide-slate-100">
+                {loadingMonitor ? (
+                  <p className="p-4 text-xs text-slate-400">Memuat data...</p>
+                ) : tugasLuarRows.length === 0 ? (
+                  <p className="p-4 text-xs text-slate-500">
+                    Tidak ada pegawai Tugas Luar hari ini.
+                  </p>
+                ) : (
+                  tugasLuarRows.map((row) => (
+                    <div key={row.user_id} className="px-4 py-2.5 space-y-0.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-xs font-semibold text-slate-900 truncate">
+                          {row.name}
+                        </p>
+                        <span className="text-[11px] font-mono tabular-nums text-sky-700 whitespace-nowrap shrink-0">
+                          {row.check_in_time || '-'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {row.check_in_note || row.unit_poli}
+                      </p>
+                    </div>
+                  ))
+                )}
+              </div>
+              <div className="px-4 py-2.5 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                  {tugasLuarRows.length} pegawai
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMonitorFilter('tugas_luar')}
+                  className="text-[11px] font-semibold text-sky-700 hover:underline cursor-pointer"
+                >
+                  Lihat di tabel →
+                </button>
+              </div>
+            </div>
+
+            {/* Izin */}
+            <div className="bg-white border border-slate-200 rounded-2xl flex flex-col overflow-hidden">
+              <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
+                    <FileText className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 truncate">Izin</p>
+                    <p className="text-[11px] text-slate-500 truncate">Izin tidak hadir</p>
+                  </div>
+                </div>
+                <span className="text-xl font-bold font-mono tabular-nums text-amber-700 shrink-0">
+                  {izinRows.length}
+                </span>
+              </div>
+              <div className="flex-1 max-h-56 overflow-y-auto divide-y divide-slate-100">
+                {loadingMonitor ? (
+                  <p className="p-4 text-xs text-slate-400">Memuat data...</p>
+                ) : izinRows.length === 0 ? (
+                  <p className="p-4 text-xs text-slate-500">
+                    Tidak ada pegawai Izin hari ini.
+                  </p>
+                ) : (
+                  izinRows.map((row) => (
+                    <div key={row.user_id} className="px-4 py-2.5 space-y-0.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-xs font-semibold text-slate-900 truncate">
+                          {row.name}
+                        </p>
+                        <span className="text-[11px] font-mono tabular-nums text-amber-700 whitespace-nowrap shrink-0">
+                          {row.check_in_time || '-'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {row.check_in_note || row.unit_poli}
+                      </p>
+                    </div>
+                  ))
+                )}
+              </div>
+              <div className="px-4 py-2.5 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                  {izinRows.length} pegawai
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMonitorFilter('izin')}
+                  className="text-[11px] font-semibold text-amber-700 hover:underline cursor-pointer"
+                >
+                  Lihat di tabel →
+                </button>
+              </div>
+            </div>
+
+            {/* Sakit */}
+            <div className="bg-white border border-slate-200 rounded-2xl flex flex-col overflow-hidden">
+              <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-700 flex items-center justify-center shrink-0">
+                    <HeartPulse className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 truncate">Sakit</p>
+                    <p className="text-[11px] text-slate-500 truncate">Keterangan sakit</p>
+                  </div>
+                </div>
+                <span className="text-xl font-bold font-mono tabular-nums text-rose-700 shrink-0">
+                  {sakitRows.length}
+                </span>
+              </div>
+              <div className="flex-1 max-h-56 overflow-y-auto divide-y divide-slate-100">
+                {loadingMonitor ? (
+                  <p className="p-4 text-xs text-slate-400">Memuat data...</p>
+                ) : sakitRows.length === 0 ? (
+                  <p className="p-4 text-xs text-slate-500">
+                    Tidak ada pegawai Sakit hari ini.
+                  </p>
+                ) : (
+                  sakitRows.map((row) => (
+                    <div key={row.user_id} className="px-4 py-2.5 space-y-0.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-xs font-semibold text-slate-900 truncate">
+                          {row.name}
+                        </p>
+                        <span className="text-[11px] font-mono tabular-nums text-rose-700 whitespace-nowrap shrink-0">
+                          {row.check_in_time || '-'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {row.check_in_note || row.unit_poli}
+                      </p>
+                    </div>
+                  ))
+                )}
+              </div>
+              <div className="px-4 py-2.5 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                  {sakitRows.length} pegawai
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMonitorFilter('sakit')}
+                  className="text-[11px] font-semibold text-rose-700 hover:underline cursor-pointer"
+                >
+                  Lihat di tabel →
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Ringkasan Cepat + Tabel Monitoring Lengkap */}
+          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Monitoring Presensi Hari Ini ({formatDateId(monitorDate)})
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
+                  {presentCount}/{monitorRows.length} tercatat · Tepat Waktu {onTimeCount} ·
+                  Terlambat {lateCount} · GPS:{' '}
+                  <button
+                    type="button"
+                    onClick={() => setSubTab('settings')}
+                    className={`font-semibold hover:underline cursor-pointer ${
+                      settings.gps_verification_enabled ? 'text-emerald-700' : 'text-slate-600'
+                    }`}
+                  >
+                    {settings.gps_verification_enabled ? 'Aktif' : 'Nonaktif'}
+                  </button>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={loadMonitor}
+                className="h-9 px-3.5 rounded-lg border border-slate-200 bg-white hover:bg-emerald-50 hover:border-emerald-200 hover:text-emerald-800 text-xs font-semibold text-slate-700 cursor-pointer transition-colors"
+              >
+                Segarkan Data
+              </button>
+            </div>
+
+            {/* Filter Bar */}
+            <div className="px-6 py-3 border-b border-slate-100 bg-slate-50/60 flex items-center gap-1.5 overflow-x-auto">
+              {(
+                [
+                  { id: 'all', label: 'Semua', count: monitorRows.length },
+                  { id: 'rawat_inap', label: 'Piket Rawat Inap', count: rawatInapAllRows.length },
+                  { id: 'tugas_luar', label: 'Tugas Luar', count: tugasLuarRows.length },
+                  { id: 'izin', label: 'Izin', count: izinRows.length },
+                  { id: 'sakit', label: 'Sakit', count: sakitRows.length },
+                  { id: 'on_time', label: 'Tepat Waktu', count: onTimeCount },
+                  { id: 'late', label: 'Terlambat', count: lateCount },
+                  { id: 'absent', label: 'Belum Absen', count: absentCount },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setMonitorFilter(f.id)}
+                  className={`h-8 px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    monitorFilter === f.id
+                      ? 'bg-[#0b261f] text-white'
+                      : 'bg-white border border-slate-200 text-slate-700 hover:border-emerald-300 hover:text-emerald-800'
+                  }`}
+                >
+                  {f.label}{' '}
+                  <span
+                    className={`font-mono tabular-nums ml-1 ${
+                      monitorFilter === f.id ? 'text-emerald-300' : 'text-slate-400'
+                    }`}
+                  >
+                    {f.count}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {loadingMonitor ? (
+              <div className="p-8 text-center text-sm text-slate-500">
+                Memuat monitoring presensi...
+              </div>
+            ) : monitorRows.length === 0 ? (
+              <div className="p-10 text-center space-y-2">
+                <p className="text-sm font-semibold text-slate-800">
+                  Belum ada data pegawai terdaftar
+                </p>
+                <p className="text-xs text-slate-500">
+                  Tambahkan pegawai satuan atau unggah file Excel melalui tab Data Pegawai.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('users')}
+                  className="mt-2 h-9 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Buka Data Pegawai
+                </button>
+              </div>
+            ) : filteredMonitorRows.length === 0 ? (
+              <div className="p-10 text-center space-y-2">
+                <p className="text-sm font-semibold text-slate-800">
+                  Tidak ada data untuk filter ini
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setMonitorFilter('all')}
+                  className="mt-1 h-8 px-3.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                >
+                  Tampilkan Semua Pegawai
+                </button>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-semibold text-slate-600">
+                      <th className="py-3 px-4">Nama Pegawai</th>
+                      <th className="py-3 px-4">Unit / Lokasi Tugas</th>
+                      <th className="py-3 px-4">Shift</th>
+                      <th className="py-3 px-4 text-right">Masuk</th>
+                      <th className="py-3 px-4 text-right">Pulang</th>
+                      <th className="py-3 px-4 text-right">Jarak GPS</th>
+                      <th className="py-3 px-4">Status &amp; Keterangan</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {filteredMonitorRows.map((row) => (
+                      <tr key={row.user_id} className="hover:bg-emerald-50/35 transition-colors">
+                        <td className="py-2.5 px-4">
+                          <p className="font-semibold text-slate-900">{row.name}</p>
+                          <p className="font-mono tabular-nums text-[11px] text-slate-500">
+                            {row.nip_nik} · {row.jabatan}
+                          </p>
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <p className="font-medium text-slate-800">{row.unit_poli}</p>
+                          <p className="text-[11px] text-slate-500">
+                            {EMPLOYEE_CATEGORY_LABELS[row.jenis_karyawan]} · {row.lokasi_tugas}
+                          </p>
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap">
+                          {row.shift_type ? SHIFT_LABELS[row.shift_type] : '-'}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-slate-900">
+                          {row.check_in_time || '-'}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700">
+                          {row.check_out_time || '-'}
+                        </td>
+                        <td className="py-2.5 px-4 font-mono tabular-nums text-right text-slate-700">
+                          {row.check_in_distance_m !== null
+                            ? `${row.check_in_distance_m} m`
+                            : '-'}
+                        </td>
+                        <td className="py-2.5 px-4">
+                          {row.check_in_status ? (
+                            <div className="space-y-0.5">
+                              <span
+                                className={`font-semibold whitespace-nowrap ${
+                                  row.check_in_status === 'Tepat Waktu'
+                                    ? 'text-emerald-700'
+                                    : row.check_in_status === 'Terlambat' ||
+                                        row.check_in_status === 'Izin'
+                                      ? 'text-amber-700'
+                                      : row.check_in_status === 'Sakit'
+                                        ? 'text-rose-700'
+                                        : 'text-sky-700'
+                                }`}
+                              >
+                                {row.check_in_status}
+                              </span>
+                              {row.check_in_note && (
+                                <p className="text-[11px] text-slate-500 max-w-xs truncate" title={row.check_in_note}>
+                                  {row.check_in_note}
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400 font-normal whitespace-nowrap">
+                              Belum Absen
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
 

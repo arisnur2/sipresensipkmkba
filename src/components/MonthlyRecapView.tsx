@@ -93,27 +93,32 @@ export const MonthlyRecapView: React.FC<MonthlyRecapViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Toolbar Header */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-bold text-slate-900">
-            Rekapitulasi Laporan Bulanan &amp; Statistik Kehadiran
-          </h2>
-          <p className="text-sm text-slate-600 mt-1">
-            Dihitung otomatis dari absensi harian GPS, apel, rapat, PHBN, kerja bhakti, senam pagi, wisata, dan kegiatan lainnya.
-          </p>
-        </div>
+      {/* Cohesive Editorial Header & Filter Card */}
+      <div className="rounded-2xl bg-gradient-to-br from-[#0b261f] via-[#0e342a] to-[#0f4034] text-white p-6 space-y-4 border border-emerald-950/60">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-xs text-emerald-200/80">
+              {selectedDate
+                ? `Ringkasan harian · ${formatDateId(selectedDate)}`
+                : `Ringkasan bulanan · ${MONTH_NAMES_ID[month - 1]} ${year}`}
+            </p>
+            <h2 className="text-2xl font-bold text-white tracking-tight font-display">
+              Rekapitulasi &amp; Statistik Kehadiran
+            </h2>
+            <p className="text-sm text-emerald-100/80">
+              Dihitung otomatis dari absensi harian, apel, rapat, PHBN, kerja bhakti, senam pagi, wisata, dan kegiatan lainnya.
+            </p>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
           {user.role === 'admin' && (
-            <div className="flex items-center p-1 bg-slate-100 rounded-lg">
+            <div className="flex items-center p-1 bg-white/10 border border-white/15 rounded-xl shrink-0">
               <button
                 type="button"
                 onClick={() => setScope('auto')}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                   scope === 'auto'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600'
+                    ? 'bg-white text-[#0b261f]'
+                    : 'text-emerald-100/85 hover:text-white'
                 }`}
               >
                 Semua Pegawai
@@ -121,91 +126,95 @@ export const MonthlyRecapView: React.FC<MonthlyRecapViewProps> = ({
               <button
                 type="button"
                 onClick={() => setScope('me')}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                   scope === 'me'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600'
+                    ? 'bg-white text-[#0b261f]'
+                    : 'text-emerald-100/85 hover:text-white'
                 }`}
               >
                 Rekap Saya
               </button>
             </div>
           )}
+        </div>
 
-          <select
-            aria-label="Pilih Bulan"
-            value={month}
-            onChange={(e) => {
-              setSelectedDate('');
-              setMonth(Number(e.target.value));
-            }}
-            className="h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-          >
-            {MONTH_NAMES_ID.map((mName, idx) => (
-              <option key={mName} value={idx + 1}>
-                {mName}
-              </option>
-            ))}
-          </select>
+        <div className="pt-4 border-t border-white/15 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Pilih Bulan"
+              value={month}
+              onChange={(e) => {
+                setSelectedDate('');
+                setMonth(Number(e.target.value));
+              }}
+              className="h-10 px-3 rounded-lg border border-white/20 bg-white/10 text-xs font-semibold text-white focus:outline-none focus:ring-2 focus:ring-emerald-400 [&>option]:text-slate-900"
+            >
+              {MONTH_NAMES_ID.map((mName, idx) => (
+                <option key={mName} value={idx + 1}>
+                  {mName}
+                </option>
+              ))}
+            </select>
 
-          <select
-            aria-label="Pilih Tahun"
-            value={year}
-            onChange={(e) => {
-              setSelectedDate('');
-              setYear(Number(e.target.value));
-            }}
-            className="h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs font-mono tabular-nums font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-          >
-            {yearOptions.map((y) => (
-              <option key={y} value={y}>
-                {y}
-              </option>
-            ))}
-          </select>
+            <select
+              aria-label="Pilih Tahun"
+              value={year}
+              onChange={(e) => {
+                setSelectedDate('');
+                setYear(Number(e.target.value));
+              }}
+              className="h-10 px-3 rounded-lg border border-white/20 bg-white/10 text-xs font-mono tabular-nums font-semibold text-white focus:outline-none focus:ring-2 focus:ring-emerald-400 [&>option]:text-slate-900"
+            >
+              {yearOptions.map((y) => (
+                <option key={y} value={y}>
+                  {y}
+                </option>
+              ))}
+            </select>
 
-          <div className="flex items-center gap-1.5">
-            <div className="relative">
-              <Calendar className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="date"
-                aria-label="Filter Tanggal Spesifik"
-                value={selectedDate}
-                onChange={(e) => handleDateChange(e.target.value)}
-                className="h-10 pl-8 pr-2.5 rounded-lg border border-slate-300 bg-white text-xs font-mono tabular-nums font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-              />
+            <div className="flex items-center gap-1.5">
+              <div className="relative">
+                <Calendar className="w-3.5 h-3.5 text-emerald-200 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="date"
+                  aria-label="Filter Tanggal Spesifik"
+                  value={selectedDate}
+                  onChange={(e) => handleDateChange(e.target.value)}
+                  className="h-10 pl-8 pr-2.5 rounded-lg border border-white/20 bg-white/10 text-xs font-mono tabular-nums font-semibold text-white focus:outline-none focus:ring-2 focus:ring-emerald-400 [color-scheme:dark]"
+                />
+              </div>
+              {todayDate && (
+                <button
+                  type="button"
+                  onClick={() => handleDateChange(todayDate)}
+                  className={`h-10 px-3 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    selectedDate === todayDate
+                      ? 'bg-white text-[#0b261f] border-white'
+                      : 'bg-white/10 border-white/20 text-white hover:bg-white/15'
+                  }`}
+                >
+                  Hari Ini
+                </button>
+              )}
+              {selectedDate && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedDate('')}
+                  title="Kembali ke rekap 1 bulan penuh"
+                  className="h-10 px-2.5 rounded-lg border border-white/20 bg-white/10 hover:bg-white/15 text-xs font-semibold text-white inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>1 Bulan</span>
+                </button>
+              )}
             </div>
-            {todayDate && (
-              <button
-                type="button"
-                onClick={() => handleDateChange(todayDate)}
-                className={`h-10 px-3 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-                  selectedDate === todayDate
-                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                Hari Ini
-              </button>
-            )}
-            {selectedDate && (
-              <button
-                type="button"
-                onClick={() => setSelectedDate('')}
-                title="Kembali ke rekap 1 bulan penuh"
-                className="h-10 px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-                <span>1 Bulan</span>
-              </button>
-            )}
           </div>
 
           <button
             type="button"
             onClick={handleExport}
             disabled={exporting || loading}
-            className="h-10 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+            className="h-10 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-[#072019] text-xs font-bold inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
             <FileSpreadsheet className="w-4 h-4" />
             <span>{exporting ? 'Menyiapkan Excel...' : 'Ekspor Excel (.xlsx)'}</span>
@@ -244,11 +253,17 @@ export const MonthlyRecapView: React.FC<MonthlyRecapViewProps> = ({
         <>
           {/* Summary KPI Strip */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1.5">
               <p className="text-xs text-slate-500">Rata-rata Kehadiran</p>
               <p className="text-2xl font-bold font-mono tabular-nums text-emerald-700">
                 {recap.totals.avg_attendance_pct}%
               </p>
+              <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                <div
+                  className="h-full bg-emerald-600 rounded-full transition-all duration-300"
+                  style={{ width: `${Math.min(100, recap.totals.avg_attendance_pct)}%` }}
+                />
+              </div>
               <p className="text-xs text-slate-500 font-mono tabular-nums">
                 {recap.selected_date
                   ? `Khusus tanggal ${recap.selected_date}`

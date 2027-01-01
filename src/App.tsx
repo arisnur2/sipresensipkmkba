@@ -6,6 +6,7 @@ import {
   CalendarCheck,
   CalendarPlus,
   ClipboardList,
+  Clock,
   KeyRound,
   LogOut,
   MapPin,
@@ -59,6 +60,23 @@ export default function App() {
   const [pwMsg, setPwMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [bootError, setBootError] = useState<string | null>(null);
+  const [liveClock, setLiveClock] = useState<string>('');
+
+  useEffect(() => {
+    const tick = () => {
+      const formatted = new Intl.DateTimeFormat('id-ID', {
+        timeZone: 'Asia/Jakarta',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      }).format(new Date());
+      setLiveClock(formatted.replace(/\./g, ':'));
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     apiFetch<{
@@ -220,25 +238,32 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-    <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30">
-        <div className="px-5 py-5 border-b border-slate-200 flex items-center gap-3">
-          <img
-            src="/src/assets/images/puskesmas_kebonagung_emblem_1797329422238.jpg"
-            alt="Logo Puskesmas Kebonagung"
-            referrerPolicy="no-referrer"
-            className="w-10 h-10 rounded-xl object-cover border border-slate-200 shrink-0"
-          />
+    <div className="min-h-screen bg-[#f3f6f4] flex flex-col lg:flex-row">
+      {/* Desktop Deep Forest-Slate Sidebar */}
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-[#0b261f] text-slate-100 border-r border-emerald-950/80 z-30">
+        <div className="px-5 py-5 border-b border-white/10 flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/15 overflow-hidden shrink-0">
+            <img
+              src="/src/assets/images/puskesmas_kebonagung_emblem_1797329422238.jpg"
+              alt="Logo Puskesmas Kebonagung"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
+            />
+          </div>
           <div className="min-w-0">
-            <p className="text-sm font-bold text-slate-900 truncate">
+            <p className="text-sm font-bold text-white tracking-tight truncate font-display">
               Puskesmas Kebonagung
             </p>
-            <p className="text-xs text-slate-500 truncate">Kabupaten Pacitan</p>
+            <p className="text-[11px] text-emerald-200/75 truncate">
+              Kabupaten Pacitan
+            </p>
           </div>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1.5">
+        <nav className="flex-1 p-3 space-y-1">
+          <p className="px-3 pt-1 pb-2 text-[11px] font-medium text-emerald-200/55">
+            Navigasi Utama
+          </p>
           {visibleNav.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -250,15 +275,15 @@ export default function App() {
                   if (item.id === 'activities') setActivityFilter('all');
                   setActiveTab(item.id);
                 }}
-                className={`w-full h-10 px-3.5 rounded-lg flex items-center gap-3 text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                className={`w-full h-10 px-3.5 rounded-lg flex items-center gap-3 text-sm font-medium transition-colors duration-150 whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'bg-emerald-700 text-white shadow-xs'
-                    : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
+                    ? 'bg-emerald-600 text-white font-semibold'
+                    : 'text-emerald-100/80 hover:bg-white/8 hover:text-white'
                 }`}
               >
                 <Icon
                   className={`w-4 h-4 shrink-0 ${
-                    active ? 'text-emerald-100' : 'text-slate-400'
+                    active ? 'text-white' : 'text-emerald-300/70'
                   }`}
                 />
                 <span className="truncate">{item.label}</span>
@@ -267,15 +292,31 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-200 space-y-3">
-          <div className="space-y-0.5">
-            <p className="text-xs font-bold text-slate-900 truncate">{user.name}</p>
-            <p className="text-[11px] text-slate-500 truncate">
-              {user.role === 'admin' ? 'Admin' : 'Pegawai'} · {user.unit_poli}
-            </p>
-            <p className="text-[11px] font-mono tabular-nums text-slate-400 truncate">
-              {user.nip_nik}
-            </p>
+        <div className="px-4 py-3 mx-3 mb-2 rounded-xl bg-white/6 border border-white/10">
+          <p className="text-[11px] text-emerald-200/70 flex items-center gap-1.5">
+            <Clock className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+            <span>Waktu Server (WIB)</span>
+          </p>
+          <p className="text-lg font-bold font-mono tabular-nums text-white mt-0.5 tracking-tight">
+            {liveClock || '--:--:--'}
+          </p>
+        </div>
+
+        <div className="p-4 border-t border-white/10 space-y-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-lg bg-emerald-700/70 border border-emerald-500/30 flex items-center justify-center text-xs font-bold text-white shrink-0 font-display">
+              {user.name
+                .split(/\s+/)
+                .slice(0, 2)
+                .map((w) => w[0]?.toUpperCase() || '')
+                .join('')}
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-white truncate">{user.name}</p>
+              <p className="text-[11px] text-emerald-200/70 truncate">
+                {user.role === 'admin' ? 'Administrator' : 'Pegawai'} · {user.unit_poli}
+              </p>
+            </div>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -284,7 +325,7 @@ export default function App() {
                 setPwMsg(null);
                 setPwModalOpen(true);
               }}
-              className="flex-1 h-9 px-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="flex-1 h-9 px-2.5 rounded-lg bg-white/8 hover:bg-white/14 border border-white/10 text-xs font-semibold text-emerald-50 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
             >
               <KeyRound className="w-3.5 h-3.5" />
               <span>Password</span>
@@ -292,7 +333,7 @@ export default function App() {
             <button
               type="button"
               onClick={handleLogout}
-              className="h-9 px-3 rounded-lg border border-slate-200 hover:bg-red-50 hover:border-red-200 hover:text-red-700 text-xs font-semibold text-slate-700 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="h-9 px-3 rounded-lg bg-white/8 hover:bg-red-500/25 border border-white/10 hover:border-red-400/40 text-xs font-semibold text-emerald-50 hover:text-red-100 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>Keluar</span>
@@ -303,35 +344,36 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 lg:pl-64 flex flex-col min-h-screen pb-16 lg:pb-0">
-        {/* Clean Top Bar */}
-        <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-xs border-b border-slate-200">
+        {/* Clean 3-Zone Top Bar */}
+        <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-xs border-b border-slate-200/90">
           <div className="h-14 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="text-sm font-bold text-slate-900 whitespace-nowrap shrink-0 lg:hidden">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="text-sm font-bold text-slate-900 whitespace-nowrap shrink-0 font-display lg:hidden">
                 Puskesmas Kebonagung
               </span>
-              <span className="hidden lg:inline text-sm font-semibold text-slate-900 whitespace-nowrap shrink-0">
+              <span className="hidden lg:inline text-sm font-bold text-slate-900 whitespace-nowrap shrink-0 font-display">
                 {settings?.puskesmas_name || 'UPT Puskesmas Kebonagung'}
               </span>
               <span className="hidden sm:inline text-slate-300" aria-hidden="true">
                 /
               </span>
-              <span className="hidden sm:inline text-sm text-slate-600 truncate">
+              <span className="hidden sm:inline text-sm font-medium text-slate-600 truncate">
                 {currentTitle}
               </span>
             </div>
 
             <div className="flex items-center gap-2.5 shrink-0">
-              <span className="hidden sm:inline text-xs font-medium text-slate-600 whitespace-nowrap">
-                {user.name} ·{' '}
-                <strong className={user.role === 'admin' ? 'text-emerald-700' : 'text-slate-800'}>
-                  {user.role === 'admin' ? 'Admin' : 'Pegawai'}
-                </strong>
+              <span className="hidden md:inline-flex items-center gap-1.5 text-xs font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                <Clock className="w-3.5 h-3.5 text-emerald-700" />
+                <span>{liveClock || '--:--:--'} WIB</span>
+              </span>
+              <span className="hidden sm:inline text-slate-200" aria-hidden="true">
+                |
               </span>
               <button
                 type="button"
                 onClick={() => setReminderDrawerOpen(true)}
-                className="h-9 px-3 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-emerald-50 hover:border-emerald-200 text-xs font-semibold text-slate-700 hover:text-emerald-800 inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               >
                 <Bell className="w-3.5 h-3.5 text-emerald-700" />
                 <span>Pengingat</span>
@@ -365,7 +407,7 @@ export default function App() {
                     if (item.id === 'activities') setActivityFilter('all');
                     setActiveTab(item.id);
                   }}
-                  className={`h-8 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`h-8 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     active
                       ? 'bg-emerald-700 text-white'
                       : 'bg-slate-100 text-slate-700 hover:bg-slate-200/70'
@@ -379,7 +421,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
           <ReminderEngineBanner
             reminders={reminders}
             onOpenDrawer={() => setReminderDrawerOpen(true)}

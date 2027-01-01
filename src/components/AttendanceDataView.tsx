@@ -180,75 +180,92 @@ export const AttendanceDataView: React.FC<AttendanceDataViewProps> = ({
   const activeDateStr = data?.date || selectedDate || todayDate;
   const isViewingToday = data ? data.date === data.today : followToday;
 
+  const completionPct =
+    dailySummary.total > 0
+      ? Math.round((dailySummary.sudahAbsen / dailySummary.total) * 100)
+      : 0;
+
   return (
     <div className="space-y-6">
-      {/* Header & Date Controls */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-bold text-slate-900">
-            Data Absensi {isViewingToday ? 'Hari Ini' : `Tanggal ${formatDateId(activeDateStr)}`}
-          </h2>
-          <p className="text-sm text-slate-600 mt-1">
-            {user.role === 'admin'
-              ? 'Menampilkan seluruh data absensi harian dan kegiatan pegawai sesuai tanggal berjalan.'
-              : 'Menampilkan data absensi harian dan kegiatan Anda sesuai tanggal berjalan.'}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
-            <Calendar className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="date"
-              aria-label="Pilih Tanggal Data Absensi"
-              value={selectedDate || activeDateStr}
-              onChange={(e) => handlePickDate(e.target.value)}
-              className="h-10 pl-8 pr-2.5 rounded-lg border border-slate-300 bg-white text-xs font-mono tabular-nums font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-            />
+      {/* Cohesive Forest-Emerald Header Card */}
+      <div className="rounded-2xl bg-gradient-to-br from-[#0b261f] via-[#0e342a] to-[#0f4034] text-white p-6 space-y-5 border border-emerald-950/60">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-xs text-emerald-200/80 font-mono tabular-nums">
+              {followToday ? 'Mengikuti tanggal berjalan · ' : 'Mode arsip tanggal · '}
+              Update {lastUpdated ? `${lastUpdated} WIB` : '--:--:--'}
+            </p>
+            <h2 className="text-2xl font-bold text-white tracking-tight font-display">
+              Data Absensi {isViewingToday ? 'Hari Ini' : `Tanggal ${formatDateId(activeDateStr)}`}
+            </h2>
+            <p className="text-sm text-emerald-100/80">
+              {user.role === 'admin'
+                ? 'Seluruh data absensi harian dan kegiatan pegawai diperbarui otomatis setiap 30 detik.'
+                : 'Data absensi harian dan kegiatan Anda diperbarui otomatis setiap 30 detik.'}
+            </p>
           </div>
 
-          <button
-            type="button"
-            onClick={handleGoToday}
-            className={`h-10 px-3 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-              isViewingToday && followToday
-                ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            Hari Ini
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="relative">
+              <Calendar className="w-3.5 h-3.5 text-emerald-200 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="date"
+                aria-label="Pilih Tanggal Data Absensi"
+                value={selectedDate || activeDateStr}
+                onChange={(e) => handlePickDate(e.target.value)}
+                className="h-10 pl-8 pr-2.5 rounded-lg border border-white/20 bg-white/10 text-xs font-mono tabular-nums font-semibold text-white focus:outline-none focus:ring-2 focus:ring-emerald-400 [color-scheme:dark]"
+              />
+            </div>
 
-          <button
-            type="button"
-            onClick={() => loadAttendance(true)}
-            disabled={refreshing || loading}
-            className="h-10 px-3.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-            <span>{refreshing ? 'Memperbarui...' : 'Muat Ulang'}</span>
-          </button>
+            <button
+              type="button"
+              onClick={handleGoToday}
+              className={`h-10 px-3.5 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                isViewingToday && followToday
+                  ? 'bg-white text-[#0b261f] border-white'
+                  : 'bg-white/10 border-white/20 text-white hover:bg-white/15'
+              }`}
+            >
+              Hari Ini
+            </button>
+
+            <button
+              type="button"
+              onClick={() => loadAttendance(true)}
+              disabled={refreshing || loading}
+              className="h-10 px-3.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-[#072019] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              <span>{refreshing ? 'Memperbarui...' : 'Muat Ulang'}</span>
+            </button>
+          </div>
         </div>
-      </div>
 
-      {/* Live Date Status Strip */}
-      <div className="px-4 py-2.5 rounded-xl bg-white border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-        <span className="inline-flex items-center gap-2">
-          <Clock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-          <span>
-            Tanggal aktif:{' '}
-            <strong className="text-slate-900">
-              {activeDateStr ? formatDateId(activeDateStr) : '-'}
-            </strong>{' '}
-            <span className="font-mono tabular-nums text-slate-500">
-              ({activeDateStr})
+        <div className="pt-4 border-t border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <span className="inline-flex items-center gap-2 text-xs text-emerald-100/85">
+            <Clock className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+            <span>
+              Tanggal aktif:{' '}
+              <strong className="text-white">
+                {activeDateStr ? formatDateId(activeDateStr) : '-'}
+              </strong>{' '}
+              <span className="font-mono tabular-nums text-emerald-200/75">
+                ({activeDateStr})
+              </span>
             </span>
           </span>
-        </span>
-        <span className="font-mono tabular-nums text-slate-500">
-          {followToday ? 'Otomatis mengikuti tanggal berjalan · ' : 'Mode arsip tanggal · '}
-          Update terakhir {lastUpdated ? `${lastUpdated} WIB` : '--:--:--'}
-        </span>
+          <div className="flex items-center gap-3 min-w-[200px]">
+            <div className="flex-1 h-2 rounded-full bg-white/15 overflow-hidden">
+              <div
+                className="h-full bg-emerald-400 rounded-full transition-all duration-300"
+                style={{ width: `${completionPct}%` }}
+              />
+            </div>
+            <span className="text-xs font-mono tabular-nums font-bold text-white whitespace-nowrap">
+              {completionPct}% hadir
+            </span>
+          </div>
+        </div>
       </div>
 
       {error && (
